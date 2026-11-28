@@ -368,3 +368,24 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
 - `Blocklist.java` has no Android imports, so its matching can be checked on the host JVM with
   `javac Blocklist.java Check.java` in a temp folder. Do that when the device is unavailable; the
   APK build does not exercise any blocking logic.
+
+## 24. Bundled wallpapers (1.5.0)
+
+- The sample pictures live in the project-root `Wallpapers/` folder, which is deliberately not in git
+  (see `.gitignore`). `android/build.ps1` stages them into `assets/wallpapers/` inside the APK at
+  build time with a plain ZIP entry loop after the dex is packaged - do not copy them into
+  `android/assets` by hand, or the repository doubles in size and the two copies drift apart.
+- A build run without `Wallpapers/` still succeeds and produces an app with no bundled pictures;
+  `BundledWallpapers.count()` returns 0 and the theme screen says so. Never make the build depend on
+  those files.
+- `BundledWallpapers.copyToPictures()` writes to `Pictures/DebloatTV` (a subfolder, so the owner's
+  photos are never touched), skips files already present at the same size, and rescans the folder
+  with `MediaScannerConnection` so the Fire TV gallery sees them. It returns -1 when shared storage
+  is refused; the UI reports that instead of pretending it worked.
+- `Wallpapers.scan()` includes `Pictures/DebloatTV` so copied samples show up in the "Choose
+  picture…" dialog, and `Wallpapers.picturesIn()` (used by rotation) already walks subfolders.
+- "Use device Pictures folder" sets `Store.rotateFolder()` to `Pictures/DebloatTV` and switches the
+  mode to `rotate` in one action; that is the intended path for using the device's own pictures.
+- Verify packaging without a device: `unzip -l android/dist/DebloatTV-<v>-universal.apk | grep
+  assets/wallpapers` and `cmp` each extracted entry against the source picture. A 16 MB APK is
+  expected once the 9 sample pictures are inside.

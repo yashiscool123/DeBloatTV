@@ -74,6 +74,27 @@ $zip = [System.IO.Compression.ZipFile]::Open((Join-Path $Out "app-unsigned.apk")
     (Join-Path $Out "dex\classes.dex"), "classes.dex") | Out-Null
 $zip.Dispose()
 
+# ---------------------------------------------------------------- bundled wallpapers
+# The project keeps the sample wallpapers outside android/ (and out of git); they are packaged
+# here at build time, so a fresh clone simply builds an APK without them instead of failing.
+$wallpaperSrc = Join-Path (Split-Path $Proj -Parent) "Wallpapers"
+if (Test-Path $wallpaperSrc) {
+    $images = @(Get-ChildItem $wallpaperSrc -File |
+        Where-Object { $_.Extension -match '^\.(jpg|jpeg|png|webp)$' })
+    if ($images.Count -gt 0) {
+        Write-Host "assets: bundling $($images.Count) wallpapers"
+        $assetZip = [System.IO.Compression.ZipFile]::Open((Join-Path $Out "app-unsigned.apk"), "Update")
+        foreach ($image in $images) {
+            $entry = $assetZip.CreateEntry("assets/wallpapers/$($image.Name)",
+                [System.IO.Compression.CompressionLevel]::Optimal)
+            $target = $entry.Open()
+            $source = [System.IO.File]::OpenRead($image.FullName)
+            try { $source.CopyTo($target) } finally { $source.Dispose(); $target.Dispose() }
+        }
+        $assetZip.Dispose()
+    }
+}
+
 & (Join-Path $Bt "zipalign.exe") -f 4 (Join-Path $Out "app-unsigned.apk") (Join-Path $Out "app-aligned.apk")
 if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 

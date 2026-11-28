@@ -84,6 +84,7 @@ public class ThemeActivity extends Activity {
     private TextView wallpaperStatus;
     private TextView rotateStatus;
     private TextView onlineStatus;
+    private TextView bundledStatus;
     private LinearLayout suggestionsRow;
 
     @Override
@@ -106,6 +107,7 @@ public class ThemeActivity extends Activity {
 
         buildPreview(root);
         buildMode(root);
+        buildBundled(root);
         buildColour(root, "Accent colour", false);
         buildGradient(root);
         buildPicture(root);
@@ -413,6 +415,114 @@ public class ThemeActivity extends Activity {
                 : (selected ? accent : (Theme.isLight(colour) ? 0x55000000 : 0x55FFFFFF));
         shape.setStroke(width, stroke);
         dot.setBackground(shape);
+    }
+
+    // ---------------------------------------------------------------- bundled pictures
+
+    private void buildBundled(LinearLayout root) {
+        Ui.section(this, root, "Wallpapers included with the app");
+        bundledStatus = Ui.text(this, root, "", Ui.MUTED, 12);
+        updateBundledStatus();
+        LinearLayout row = Ui.row(this, root);
+        Ui.button(this, row, "Copy to Pictures", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                copyBundled();
+            }
+        });
+        Ui.button(this, row, "Use device Pictures folder", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                usePicturesFolder();
+            }
+        });
+    }
+
+    private void updateBundledStatus() {
+        if (bundledStatus == null) {
+            return;
+        }
+        int bundled = BundledWallpapers.count(this);
+        if (bundled == 0) {
+            bundledStatus.setText("This build has no bundled pictures (the Wallpapers folder was not "
+                    + "present when it was built). Device pictures still work.");
+            return;
+        }
+        int copied = BundledWallpapers.existingInPictures(this);
+        File dir = BundledWallpapers.picturesDir();
+        bundledStatus.setText(bundled + " pictures inside the app · " + copied
+                + " already in " + (dir == null ? "Pictures" : dir.getAbsolutePath())
+                + ". Copy them once, then they behave like any photo on the device.");
+    }
+
+    private void copyBundled() {
+        if (android.os.Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 11);
+            return;
+        }
+        copyBundledNow();
+    }
+
+    private void copyBundledNow() {
+        Toast.makeText(this, "Copying wallpapers…", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final int copied = BundledWallpapers.copyToPictures(ThemeActivity.this);
+                final File dir = BundledWallpapers.picturesDir();
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        updateBundledStatus();
+                        if (copied < 0) {
+                            Toast.makeText(ThemeActivity.this,
+                                    "The device refused access to Pictures; use a picture you already have",
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        String where = dir == null ? "Pictures" : dir.getAbsolutePath();
+                        Toast.makeText(ThemeActivity.this,
+                                copied == 0 ? "Already there: " + where
+                                        : copied + " picture(s) copied to " + where,
+                                Toast.LENGTH_LONG).show();
+                        android.util.Log.i("DebloatTV", "wallpapers: copied " + copied + " -> " + where);
+                    }
+                });
+            }
+        }, "dtv-copy-wallpapers").start();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == 11) {
+            if (results.length > 0
+                    && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                copyBundledNow();
+            } else {
+                Toast.makeText(this, "Storage permission is needed to write into Pictures",
+                        Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    /** Points the rotation at Pictures/DebloatTV, so copied wallpapers are used immediately. */
+    private void usePicturesFolder() {
+        File dir = BundledWallpapers.picturesDir();
+        if (dir == null || Wallpapers.picturesIn(dir).isEmpty()) {
+            Toast.makeText(this, "Press Copy to Pictures first", Toast.LENGTH_LONG).show();
+            return;
+        }
+        store.setRotateFolder(dir.getAbsolutePath());
+        mode = Store.MODE_ROTATE;
+        styleModes();
+        updateModeVisibility();
+        updateRotateStatus();
+        updatePreview();
+        Toast.makeText(this, "Rotation folder: " + dir.getAbsolutePath(), Toast.LENGTH_LONG).show();
+        android.util.Log.i("DebloatTV", "theme: rotation folder = " + dir.getAbsolutePath());
     }
 
     // ---------------------------------------------------------------- gradient

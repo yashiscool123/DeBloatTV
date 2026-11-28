@@ -27,6 +27,8 @@ public final class Wallpapers {
         File external = Environment.getExternalStorageDirectory();
         List<File> dirs = new ArrayList<File>();
         dirs.add(new File(external, "Pictures"));
+        // Where the bundled samples are copied to, so the picker sees them immediately.
+        dirs.add(new File(external, "Pictures/DebloatTV"));
         dirs.add(new File(external, "Download"));
         dirs.add(new File(external, "DCIM"));
         dirs.add(new File(external, "DCIM/Camera"));
