@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DeBloatTV — Find and connect ADB devices</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="2.5" y="4" width="19" height="13" rx="2.5" />
+            <path d="M8.5 20.5h7M12 17v3.5" stroke-linecap="round" />
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1>DeBloatTV</h1>
+          <p>ADB device discovery &amp; connections</p>
+        </div>
+      </div>
+      <div class="chip" id="adbChip">checking adb…</div>
+    </header>
+
+    <main>
+      <section class="panel scanbar">
+        <div class="scan-controls">
+          <input id="subnet" class="subnet" spellcheck="false" autocomplete="off" placeholder="auto-detect subnet" />
+          <button id="scanBtn" class="btn primary" type="button">Scan network</button>
+          <button id="connectAllBtn" class="btn ghost" type="button">Connect all ADB devices</button>
+        </div>
+        <div class="scanmeta" id="scanMeta">Ready.</div>
+        <div class="progress" id="progress" hidden>
+          <div class="progress-bar" id="progressBar"></div>
+        </div>
+      </section>
+
+      <div class="columns">
+        <section class="panel list-panel">
+          <div class="panel-head">
+            <h2>Devices</h2>
+            <span class="pill" id="deviceCount">0</span>
+          </div>
+          <div class="device-list" id="deviceList"></div>
+          <p class="empty" id="emptyState">Scanning your network…</p>
+          <div class="notes" id="notes"></div>
+
+          <div class="panel-head subhead">
+            <h2>ADB connections</h2>
+            <span class="pill" id="sessionCount">0</span>
+          </div>
+          <div class="session-list" id="sessionList"></div>
+        </section>
+
+        <aside class="panel detail-panel">
+          <div class="panel-head"><h2>Selected device</h2></div>
+          <div id="detailBody" class="detail-empty">Select a device to connect.</div>
+        </aside>
+      </div>
+
+      <section class="panel tools-panel">
+        <div class="panel-head">
+          <h2>Files &amp; backups</h2>
+          <span class="pill" id="toolsTarget">no connected device</span>
+        </div>
+        <div class="tools">
+          <p class="tools-hint" id="toolsHint">Connect to a device first.</p>
+
+          <div class="tool-grid">
+            <form class="tool" id="uploadForm">
+              <h3>Upload to device</h3>
+              <label for="uploadDir">Device folder</label>
+              <input id="uploadDir" class="field" value="/sdcard/Download" spellcheck="false" autocomplete="off" />
+              <label for="uploadFiles">Files</label>
+              <input id="uploadFiles" class="file" type="file" multiple />
+              <label for="uploadFolder">Folders (sub-folders included)</label>
+              <input id="uploadFolder" class="file" type="file" webkitdirectory multiple />
+              <p class="tool-note" id="uploadPick">No files selected.</p>
+              <button id="uploadBtn" class="btn primary" type="submit">Upload</button>
+            </form>
+
+            <form class="tool" id="downloadForm">
+              <h3>Download from device</h3>
+              <label for="downloadPath">File or folder paths — one per line</label>
+              <textarea
+                id="downloadPath"
+                class="field"
+                rows="3"
+                placeholder="/sdcard/DCIM/Camera&#10;/sdcard/Download/Shows"
+                spellcheck="false"
+                autocomplete="off"
+              ></textarea>
+              <button id="downloadBtn" class="btn primary" type="submit">Download</button>
+            </form>
+
+            <div class="tool">
+              <h3>Device backup</h3>
+              <p class="tool-note">
+                Full ADB backup (<span class="mono">.ab</span>) of apps and shared storage. Approve it on the
+                device if asked. Android 12+ may ignore adb backup.
+              </p>
+              <button id="backupDeviceBtn" class="btn ghost" type="button">Create device backup</button>
+            </div>
+
+            <div class="tool">
+              <h3>App backup</h3>
+              <label for="backupPackages">Packages (comma separated)</label>
+              <input
+                id="backupPackages"
+                class="field"
+                placeholder="blank = every third-party app"
+                spellcheck="false"
+                autocomplete="off"
+              />
+              <button id="backupAppsBtn" class="btn ghost" type="button">Back up apps</button>
+            </div>
+          </div>
+
+          <div class="job-status" id="jobStatus"></div>
+
+          <div class="panel-head subhead">
+            <h2>Saved files</h2>
+            <span class="pill" id="savedCount">0</span>
+          </div>
+          <div class="saved-list" id="savedList"></div>
+        </div>
+      </section>
+
+      <details class="panel help">
+        <summary>Can't see your device? Enable ADB debugging</summary>
+        <ol>
+          <li><strong>Android (11+):</strong> Settings → Developer options → <strong>Wireless debugging</strong>. Turn it on and accept the prompt when this computer connects.</li>
+          <li><strong>Android (older):</strong> Settings → Developer options → <strong>USB debugging</strong>, then run <span class="mono">adb tcpip 5555</span> on a USB connection and unplug the cable.</li>
+          <li><strong>Fire TV / Firestick:</strong> Settings → My Fire TV → About, highlight <strong>Network</strong> and press select 7 times, then go to My Fire TV → Developer Options → <strong>ADB Debugging</strong> and turn it on.</li>
+          <li>Keep the device on the same Wi-Fi or LAN as this computer.</li>
+          <li>When you connect, accept the <strong>“Allow USB debugging?”</strong> prompt on the device.</li>
+        </ol>
+      </details>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

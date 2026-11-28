@@ -1,0 +1,62 @@
+﻿DebloatTV 1.4.1 (versionCode 18)
+Built: 2026-11-29 02:13:56
+
+Package : com.debloattv.app
+Min SDK : 21 (Android 5.0)  Target SDK: 34
+ABIs    : universal (no native code)
+Size    : 281.3 KB
+SHA-256 : 1053fc2b80d9300bdb468fdbf056fdf3a157d99f0f331974dbcaffb6eeda90a9
+
+Modules
+  - Capability gating: the app detects what the firmware can do (Fire OS 5: no package control,
+    no Home takeover) and disables those controls with an explanation instead of attempting them.
+    Android TV / Google TV keep every feature.
+  - Home theme: background colour, accent colour, wallpaper and name, with automatic light/dark
+    text contrast.
+  - Clean home: full-screen wallpaper, your name, a large clock and date, current weather from the
+    public IP, a row of your installed apps and quick actions. Registers for CATEGORY_HOME: Android TV
+    and Google TV offer it as the system Home; Fire OS 5 ignores third-party Home apps entirely.
+  - Diagnostics: telemetry sinkhole state, shell access, real DNS answers for the telemetry domains,
+    storage, memory and which catalog packages are installed.
+  - Debloat & telemetry: package disabling via root/self-ADB (verified with pm list packages -d),
+    plus a rootless DNS sinkhole that blocks telemetry and ad domains for every app.
+  - Speedup & storage: clear log buffers, stop background apps, disable/restore animations,
+    trim caches / filesystem where permitted, scan and bulk-delete installers, backups,
+    app caches and downloads.
+  - Restore: re-enable everything this app disabled and restore animation scales.
+
+Runs on Fire TV (Fire OS 5+), Android TV and Google TV.
+Nothing is ever uninstalled; every action is re-runnable.
+
+New in 1.4.1 - in-app ad blocking
+  - The sinkhole now carries two independent lists: 36 telemetry/measurement domains (always on)
+    and 84 ad-network domains that apps and games embed (AppLovin, Unity Ads, ironSource, Vungle,
+    Chartboost, AdColony, MoPub, InMobi, Smaato, Tapjoy, Pangle, Mintegral, Fyber, Google and Amazon
+    ads, plus the major exchanges: Criteo, PubMatic, Rubicon, OpenX, Magnite, Teads, Taboola,
+    Outbrain, AppNexus and friends). 120 domains in total, subdomains included.
+  - New "Block ads inside apps" checkbox in Debloat & telemetry. It is on by default; switching it
+    off keeps telemetry blocked and lets in-app ads through again. The change is applied to a
+    running sinkhole immediately (the service reloads its list) and to the after-restart start.
+  - Status lines and Diagnostics now show how many domains are active and whether in-app ads are on.
+  - Matching got cheaper and stricter: the domain set is built once per tunnel instead of once per
+    DNS packet, and suffix matching no longer allocates a new set for every lookup.
+
+What DNS blocking does and does not cover
+  - It blocks ad *domains*, so ads fetched from ad-network hosts disappear in every app, including
+    apps where no ad-free version exists.
+  - It cannot separate ads served from the same host as the content (for example an ad stitched into
+    a video stream by the same CDN), and it cannot block ads loaded from a hardcoded IP address.
+    Those need a filter that inspects packets, which a rootless app cannot do on this firmware.
+  - A few apps treat a failed ad request as a fatal error and show their own "no connection" screen.
+    Unchecking "Block ads inside apps" is the per-device escape hatch; telemetry stays blocked.
+
+Verified
+  - Build 1.4.1 (18): javac/d8/apksigner all succeed, APK signs, universal, 281.3 KB.
+  - Blocklist logic exercised on the host JVM (Blocklist has no Android dependencies), 21 cases:
+    telemetry blocked with in-app ads on and off; ad-network hosts and subdomains blocked with the
+    option on and allowed with it off; amazon.com, www.amazon.com, m.media-amazon.com and
+    graph.facebook.com deliberately NOT blocked; an unknown host not blocked. Counts reported as
+    36 telemetry, 84 ads, 120 active with ads on, 36 with ads off.
+  - Not verified in this release: installation and the on-device sinkhole reload, because the test
+    stick's adbd is still offline after wedging during the 1.4.0 walkthrough. The TV needs a reboot
+    before 1.4.1 can be installed and checked.

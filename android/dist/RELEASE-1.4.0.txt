@@ -1,0 +1,63 @@
+﻿DebloatTV 1.4.0 (versionCode 17)
+Built: 2026-11-29 01:50:59
+
+Package : com.debloattv.app
+Min SDK : 21 (Android 5.0)  Target SDK: 34
+ABIs    : universal (no native code)
+Size    : 277.3 KB
+SHA-256 : b42a7084a277db61dc2f4bc1206c6c8f56db1db11f02430cf1a98cf100580ba7
+
+Modules
+  - Capability gating: the app detects what the firmware can do (Fire OS 5: no package control,
+    no Home takeover) and disables those controls with an explanation instead of attempting them.
+    Android TV / Google TV keep every feature.
+  - Home theme: background colour, accent colour, wallpaper and name, with automatic light/dark
+    text contrast.
+  - Clean home: full-screen wallpaper, your name, a large clock and date, current weather from the
+    public IP, a row of your installed apps and quick actions. Registers for CATEGORY_HOME: Android TV
+    and Google TV offer it as the system Home; Fire OS 5 ignores third-party Home apps entirely.
+  - Diagnostics: telemetry sinkhole state, shell access, real DNS answers for the telemetry domains,
+    storage, memory and which catalog packages are installed.
+  - Debloat & telemetry: package disabling via root/self-ADB (verified with pm list packages -d),
+    plus a rootless DNS sinkhole that blocks telemetry and ad domains for every app.
+  - Speedup & storage: clear log buffers, stop background apps, disable/restore animations,
+    trim caches / filesystem where permitted, scan and bulk-delete installers, backups,
+    app caches and downloads.
+  - Restore: re-enable everything this app disabled and restore animation scales.
+
+Runs on Fire TV (Fire OS 5+), Android TV and Google TV.
+Nothing is ever uninstalled; every action is re-runnable.
+
+New in 1.4.0 - wallpaper modes, home widgets, prerequisites
+  - Background modes: Colour only, Gradient (two colour stops), One picture, Rotating folder and
+    Online service. Rotation works in order or randomly from a folder you pick in an in-app folder
+    browser, on its own interval (1 min .. 6 h). Rotation state is stored, so the same picture is
+    shown again after a restart and only advances when the interval really elapsed.
+  - Online wallpapers: categories Nature, Space, Abstract, City, Minimal and Anime, six live
+    suggestions per category with thumbnails from Wallhaven's public API (no account, SFW only).
+    Pick a thumbnail to download and apply it, or "Use random from category" for a fresh one.
+  - Home widgets are individually switchable: clock and date, weather, IP address, memory, storage,
+    CPU, network traffic and current bandwidth. Live readings refresh every 3 s only while the home
+    is on screen; hidden widgets cost nothing. The strip is built from the enabled ones only.
+  - Every launchable app on the device is now listed on the clean home (the old hard cap of 24 was
+    removed), each tile with a spoken description for accessibility.
+  - Undo: Defaults and Reset home on the theme screen; Restore now also has Reset home appearance,
+    Reset widgets and Clear wallpaper. Package and animation restore are unchanged.
+  - Prerequisites on launch: the landing screen checks network, shell access, VPN consent/slot,
+    wallpaper storage and package-control capability, with a cross and a fix for each failure and a
+    Re-check button.
+  - Accessibility: 48 dp swatches, focus rings on every control, spoken descriptions on swatches,
+    chips, tiles and text fields, decorative wallpaper/scrim hidden from TalkBack, readable text
+    colour computed from the actual background (including the average of both gradient stops).
+
+Verified on the connected device before it dropped off adb
+  - 1.4.0 (17) installs over 1.3.0 with the same key.
+  - The landing screen renders all five prerequisite lines, e.g. "✔ Network — connected over WIFI",
+    "✖ Shell access — No privileged access...", "✔ Wallpaper storage — /data/data/.../wallpapers".
+  - The theme screen opens from the landing screen with the D-pad and its mode chips are the first
+    stop.
+  - Not verified in this release: the home rendering of each new mode/widget on screen, live
+    rotation and online downloads, the new restore buttons, and the full app list count - adbd on
+    the test stick wedged during the UI walkthrough and needs a reboot of the TV before those checks
+    can run. They are implemented and compile clean, but only the items listed above were exercised
+    on hardware.

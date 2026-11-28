@@ -1,0 +1,21 @@
+# Build output and signing material — never committed (AGENTS.md §12, §15)
+android/dist/*.apk
+android/dist/*.sha256
+android/*.apk
+android/*.apk.idsig
+android/build/
+android/build.bat
+*.keystore
+*.jks
+*.p12
+release-keystore.txt
+
+# Device screenshots of the owner's TV
+android/screen-*.jpg
+android/*.jpg
+
+# Local tool state and sampler media
+.freebuff/
+Wallpapers/
+node_modules/
+*.log

@@ -1,0 +1,176 @@
+param(
+    [switch]$Install,
+    [switch]$Release,
+    [string]$Version = "1.0.0",
+    [int]$VersionCode = 2
+)
+
+$ErrorActionPreference = "Stop"
+
+$Proj = $PSScriptRoot
+$Sdk  = Join-Path $env:LOCALAPPDATA "Android\Sdk"
+$Bt   = Join-Path $Sdk "build-tools\36.0.0"
+$Jar  = Join-Path $Sdk "platforms\android-34\android.jar"
+$Jdk  = "C:\Program Files\Android\openjdk\jdk-21.0.8"
+$Out  = Join-Path $Proj "build"
+$Dist = Join-Path $Proj "dist"
+
+if (-not (Test-Path $Jar)) { throw "android.jar not found: $Jar" }
+if (-not (Test-Path $Jdk)) { throw "JDK 21 not found: $Jdk" }
+$env:JAVA_HOME = $Jdk
+
+Write-Host "== artwork =="
+& (Join-Path $Proj "make-icons.ps1")
+
+if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
+New-Item -ItemType Directory $Out | Out-Null
+New-Item -ItemType Directory (Join-Path $Out "gen") | Out-Null
+New-Item -ItemType Directory (Join-Path $Out "classes") | Out-Null
+New-Item -ItemType Directory (Join-Path $Out "dex") | Out-Null
+if (-not (Test-Path $Dist)) { New-Item -ItemType Directory $Dist | Out-Null }
+
+$suffix = if ($Release) { "release" } else { "debug" }
+$apkName = if ($Release) { "DebloatTV-$Version-universal.apk" } else { "DebloatTV.apk" }
+$apkPath = if ($Release) { Join-Path $Dist $apkName } else { Join-Path $Proj $apkName }
+
+# ---------------------------------------------------------------- resources
+Write-Host "aapt2: compiling resources"
+& (Join-Path $Bt "aapt2.exe") compile --dir (Join-Path $Proj "res") -o (Join-Path $Out "res.zip")
+if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
+
+Write-Host "aapt2: linking"
+& (Join-Path $Bt "aapt2.exe") link -o (Join-Path $Out "app-unsigned.apk") `
+    -I $Jar `
+    --manifest (Join-Path $Proj "AndroidManifest.xml") `
+    --min-sdk-version 21 --target-sdk-version 34 `
+    --version-code $VersionCode --version-name $Version `
+    --java (Join-Path $Out "gen") `
+    -R (Join-Path $Out "res.zip") --auto-add-overlay
+if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
+
+# ---------------------------------------------------------------- java
+Write-Host "javac: compiling"
+$sources = @()
+$sources += (Get-ChildItem -Recurse (Join-Path $Proj "java") -Filter *.java | ForEach-Object { $_.FullName })
+$sources += (Get-ChildItem -Recurse (Join-Path $Out "gen") -Filter *.java | ForEach-Object { $_.FullName })
+& (Join-Path $Jdk "bin\javac.exe") -source 8 -target 8 -bootclasspath $Jar `
+    -d (Join-Path $Out "classes") $sources
+if ($LASTEXITCODE -ne 0) { throw "javac failed" }
+
+# ---------------------------------------------------------------- dex
+Write-Host "d8: dexing"
+# One jar instead of hundreds of class paths: the class list outgrows the Windows command line.
+$classesJar = Join-Path $Out "classes.jar"
+& (Join-Path $Jdk "bin\jar.exe") cf $classesJar -C (Join-Path $Out "classes") .
+if ($LASTEXITCODE -ne 0) { throw "jar failed" }
+& (Join-Path $Bt "d8.bat") --lib $Jar --min-api 21 --output (Join-Path $Out "dex") $classesJar
+if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
+
+# ---------------------------------------------------------------- package
+Write-Host "packaging classes.dex"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::Open((Join-Path $Out "app-unsigned.apk"), "Update")
+[System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,
+    (Join-Path $Out "dex\classes.dex"), "classes.dex") | Out-Null
+$zip.Dispose()
+
+& (Join-Path $Bt "zipalign.exe") -f 4 (Join-Path $Out "app-unsigned.apk") (Join-Path $Out "app-aligned.apk")
+if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
+
+# ---------------------------------------------------------------- signing
+if ($Release) {
+    $ks = Join-Path $Proj "release.keystore"
+    $passFile = Join-Path $Proj "release-keystore.txt"
+    if (-not (Test-Path $passFile)) {
+        $alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        $chars = 1..28 | ForEach-Object { $alphabet[(Get-Random -Maximum $alphabet.Length)] }
+        Set-Content -Path $passFile -Value (-join $chars) -Encoding ASCII -NoNewline
+    }
+    $storePass = (Get-Content -Path $passFile -Raw).Trim()
+    $alias = "debloattv"
+    if (-not (Test-Path $ks)) {
+        Write-Host "keytool: creating release keystore"
+        & (Join-Path $Jdk "bin\keytool.exe") -genkeypair -v -keystore $ks -storepass $storePass `
+            -keypass $storePass -alias $alias -keyalg RSA -keysize 4096 -validity 10950 `
+            -dname "CN=DebloatTV, O=DebloatTV, C=US" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "keytool failed" }
+    }
+} else {
+    $ks = Join-Path $Proj "debug.keystore"
+    $storePass = "android"
+    $alias = "androiddebugkey"
+    if (-not (Test-Path $ks)) {
+        Write-Host "keytool: creating debug keystore"
+        & (Join-Path $Jdk "bin\keytool.exe") -genkeypair -v -keystore $ks -storepass android `
+            -keypass android -alias $alias -keyalg RSA -keysize 2048 -validity 10000 `
+            -dname "CN=Android Debug,O=Android,C=US" | Out-Null
+    }
+}
+
+Write-Host "apksigner: signing ($suffix)"
+& (Join-Path $Bt "apksigner.bat") sign --ks $ks --ks-pass "pass:$storePass" `
+    --key-pass "pass:$storePass" --out $apkPath (Join-Path $Out "app-aligned.apk")
+if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }
+
+& (Join-Path $Bt "apksigner.bat") verify $apkPath | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "signature verification failed" }
+
+# ---------------------------------------------------------------- report
+$hash = (Get-FileHash -Algorithm SHA256 $apkPath).Hash.ToLower()
+$size = (Get-Item $apkPath).Length
+$archive = [System.IO.Compression.ZipFile]::OpenRead($apkPath)
+$native = @($archive.Entries | Where-Object { $_.FullName -like "lib/*" }).Count
+$archive.Dispose()
+Remove-Item -Path "$apkPath.idsig" -ErrorAction SilentlyContinue
+
+Write-Host ""
+Write-Host "package : com.debloattv.app"
+Write-Host "version : $Version ($VersionCode)"
+Write-Host "abi     : $(if ($native -eq 0) { 'universal - no native libraries, runs on every ABI' } else { "$native native libraries" })"
+Write-Host "minSdk  : 21 (Android 5.0)   target: 34"
+Write-Host "size    : $([math]::Round($size / 1KB, 1)) KB"
+Write-Host "sha256  : $hash"
+Write-Host "built   : $apkPath"
+
+if ($Release) {
+    $notes = @"
+DebloatTV $Version (versionCode $VersionCode)
+Built: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+
+Package : com.debloattv.app
+Min SDK : 21 (Android 5.0)  Target SDK: 34
+ABIs    : universal (no native code)
+Size    : $([math]::Round($size / 1KB, 1)) KB
+SHA-256 : $hash
+
+Modules
+  - Capability gating: the app detects what the firmware can do (Fire OS 5: no package control,
+    no Home takeover) and disables those controls with an explanation instead of attempting them.
+    Android TV / Google TV keep every feature.
+  - Home theme: background colour, accent colour, wallpaper and name, with automatic light/dark
+    text contrast.
+  - Clean home: full-screen wallpaper, your name, a large clock and date, current weather from the
+    public IP, a row of your installed apps and quick actions. Registers for CATEGORY_HOME: Android TV
+    and Google TV offer it as the system Home; Fire OS 5 ignores third-party Home apps entirely.
+  - Diagnostics: telemetry sinkhole state, shell access, real DNS answers for the telemetry domains,
+    storage, memory and which catalog packages are installed.
+  - Debloat & telemetry: package disabling via root/self-ADB (verified with pm list packages -d),
+    plus a rootless DNS sinkhole that blocks telemetry and ad domains for every app.
+  - Speedup & storage: clear log buffers, stop background apps, disable/restore animations,
+    trim caches / filesystem where permitted, scan and bulk-delete installers, backups,
+    app caches and downloads.
+  - Restore: re-enable everything this app disabled and restore animation scales.
+
+Runs on Fire TV (Fire OS 5+), Android TV and Google TV.
+Nothing is ever uninstalled; every action is re-runnable.
+"@
+    Set-Content -Path (Join-Path $Dist "RELEASE-$Version.txt") -Value $notes -Encoding UTF8
+    Set-Content -Path (Join-Path $Dist "$apkName.sha256") -Value "$hash  $apkName" -Encoding ASCII
+}
+
+if ($Install) {
+    $adb = Join-Path $Sdk "platform-tools\adb.exe"
+    Write-Host "installing on the connected device"
+    & $adb install -r $apkPath
+    if ($LASTEXITCODE -ne 0) { throw "adb install failed" }
+}

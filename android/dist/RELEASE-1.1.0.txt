@@ -1,0 +1,53 @@
+DebloatTV 1.1.0 (versionCode 4)
+Built: 2026-11-29
+
+Package : com.debloattv.app
+Min SDK : 21 (Android 5.0)  Target SDK: 34
+ABIs    : universal (no native code)
+Size    : 249.2 KB
+SHA-256 : 3e83d3a6fd1337ef022e4a45c4da18d403b684e6935fce9fc57895e227432de2
+
+New in 1.1.0
+  - Clean home screen (Apple TV style): full-screen wallpaper, your name in the greeting, a large
+    clock and date, current temperature and conditions for your public IP location (Open-Meteo,
+    no API key), a row of your installed apps, and quick actions.
+  - Customise: set your name, pick any picture from Pictures / Download / DCIM as the wallpaper
+    (copied and downscaled into the app, so no file-picker dependency), or return to the default
+    background.
+  - Registers as a Home app (CATEGORY_HOME, priority 1000). On Android TV and Google TV the system
+    offers it as the default Home. On Fire OS 5 the Home key stays with Amazon's launcher: this
+    firmware has no `cmd` binary at all (so `cmd package set-home-activity` does not exist), and
+    third-party Home filters are ignored.
+  - Diagnostics screen: sinkhole state and blocked count, shell access, live DNS answers for the
+    Amazon telemetry domains plus a control host, storage, memory, and which catalog packages are
+    installed.
+  - Catalog: crash-report uploader added to telemetry; Amazon screensaver and Freevee added as
+    opt-in extras. Nothing protected was removed from the guard list.
+
+Verified on the device (Fire TV Stick AFTT, Fire OS 5.2.9.5, Android 5.1.1, SDK 22)
+  - Release APK installs over 1.0.1 with the same signing key.
+  - Clean home renders: clock 00:18, "Sunday, 29 November", greeting, 25° / Clear / Pune with
+    "now - IP location", 24 launchable apps and all six action buttons.
+  - Weather fetch works on this firmware (TLS to Open-Meteo after IP geolocation).
+
+Not verified in this run
+  - The Diagnostics screen and the Customise dialog were not opened on the TV: the device was in
+    use and injected remote input landed in other apps.
+  - Wallpaper picking: no pictures were confirmed on the stick, so the empty-list path is the one
+    that would be seen there.
+  - Whether the Home key offers a chooser on this firmware: Fire OS 5 has no `cmd` binary
+    (`/system/bin/sh: cmd: not found`), and dumpsys showed com.amazon.tv.launcher resumed while the
+    clean home was still the focused window.
+
+Modules
+  - Clean home: wallpaper, name, clock, weather, app row, quick actions (see above).
+  - Diagnostics: read-only checks (see above).
+  - Debloat & telemetry: package disabling via root/self-ADB (verified with pm list packages -d),
+    plus a rootless DNS sinkhole that blocks telemetry and ad domains for every app.
+  - Speedup & storage: clear log buffers, stop background apps, disable/restore animations,
+    trim caches / filesystem where permitted, scan and bulk-delete installers, backups,
+    app caches and downloads.
+  - Restore: re-enable everything this app disabled and restore animation scales.
+
+Runs on Fire TV (Fire OS 5+), Android TV and Google TV.
+Nothing is ever uninstalled; every action is re-runnable.

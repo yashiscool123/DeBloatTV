@@ -1,0 +1,42 @@
+DebloatTV 1.2.6 (versionCode 11)
+Built: 2026-11-29
+
+Package : com.debloattv.app
+Min SDK : 21 (Android 5.0)  Target SDK: 34
+ABIs    : universal (no native code)
+Size    : 257.2 KB
+SHA-256 : 33b374b684b3dc87046bd53af9cbc61451bb373b35612828c0901ea57e5425a0
+
+New in 1.2.6
+  - Opt-in "Start the clean home after boot" on the landing screen (off by default).
+    When it is on, the clean home opens once the TV has booted, so the stick comes up on the
+    clean screen instead of Amazon's launcher. The Home key still returns to Amazon's launcher;
+    this does not and cannot claim the Home role on Fire OS.
+  - Boot handling now works on this firmware. Fire OS sends BOOT_COMPLETED as an ordered
+    broadcast and keeps it queued behind Amazon's own boot broadcasts; at priority 0 the receiver
+    never ran. The receiver now declares priority 1000, also listens for QUICKBOOT_POWERON,
+    SCREEN_ON and USER_PRESENT, and only acts within the first 4 minutes of uptime so later
+    wake-ups are untouched. A wake-up alarm retries the launch 8 s later in case the launcher
+    draws over it.
+  - Landing screen reordered: Home screen (with the new toggle) now comes before Access.
+
+Verified on the connected device (Fire TV Stick AFTT, Fire OS 5.2.9.5, Android 5.1.1, SDK 22)
+  - Release APK installs over 1.2.5 with the same key; dumpsys reports versionCode=11,
+    versionName=1.2.6.
+  - Toggle switched on from the UI (logcat: "boot home: on"), then `adb reboot`.
+  - After the reboot, logcat shows:
+      boot: receive android.intent.action.BOOT_COMPLETED (uptime 51550 ms)
+      boot: telemetry blocking restarted
+      home: opened (android.intent.action.BOOT_COMPLETED)
+    and dumpsys reports
+      mResumedActivity/mFocusedActivity: com.debloattv.app/.HomeActivity
+    with the clean home on screen (screenshot: android/screen-boot-home.jpg).
+  - Weather refreshed after the boot (24 deg, "2 min ago"), so the fetch path also ran.
+
+Not verified
+  - Android TV / Google TV boot behaviour (no such device connected); the receiver paths are the
+    same, and there BOOT_COMPLETED arrives normally.
+  - The toggle's off state was not re-tested after a reboot; it is the default (false) and the
+    receiver returns early when it is off.
+
+Nothing is ever uninstalled; every action is re-runnable.

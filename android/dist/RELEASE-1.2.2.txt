@@ -1,0 +1,33 @@
+DebloatTV 1.2.2 (versionCode 7)
+Built: 2026-11-29
+
+Package : com.debloattv.app
+Min SDK : 21 (Android 5.0)  Target SDK: 34
+ABIs    : universal (no native code)
+Size    : 257.2 KB
+SHA-256 : 8ad70899adddecf0321da3d3708195e52274ba2739c6a9a4303faa7d4070c4ee
+
+Changes since 1.2.1 (code cleanup, no behaviour change intended)
+  - HomeActivity weather refresh is now three small, single-purpose helpers:
+    showCachedWeather() paints the stored reading, needsFreshWeather() decides with plain
+    early-return guards (loading? under a minute since the last request? reading under 30 minutes
+    old?), and cacheAge() parses the stored timestamp once. The old mixed &&/|| expression is gone.
+  - Weather.lastCity (a mutable static written by the fetch thread and read by the same thread) is
+    replaced by a private Place object returned from locate(), so the city travels with its
+    coordinates and no static state crosses threads.
+  - Removed the unused android.content.Context import from Weather.java.
+
+Verified on the connected device (Fire TV Stick AFTT, Fire OS 5.2.9.5, Android 5.1.1, SDK 22)
+  - Release APK installs over 1.2.1 with the same key; dumpsys reports versionCode=7,
+    versionName=1.2.2.
+  - Clean home opens and renders after the refactor: greeting with the stored name, clock, date,
+    the cached reading "25 deg / Clear / Pune, 18 min ago - IP location", 24 apps, action chips.
+  - No crash in logcat for the app.
+
+Not verified in this run
+  - The network weather refresh path itself: the stored reading was under 30 minutes old, so the
+    fetch was correctly skipped. The fetch/parse plumbing changed (Place object) and compiled, but
+    a live re-fetch was not observed.
+  - Android TV / Google TV still untested (no such device connected).
+
+Nothing is ever uninstalled; every action is re-runnable.

@@ -1,0 +1,64 @@
+﻿DebloatTV 1.2.10 (versionCode 15)
+Built: 2026-11-29 01:25:15
+
+Package : com.debloattv.app
+Min SDK : 21 (Android 5.0)  Target SDK: 34
+ABIs    : universal (no native code)
+Size    : 257.2 KB
+SHA-256 : ddeff792407209dd74a89c51b3c6740f8667378249f76fd195b8f51f6f54e18f
+
+Modules
+  - Capability gating: the app detects what the firmware can do (Fire OS 5: no package control,
+    no Home takeover) and disables those controls with an explanation instead of attempting them.
+    Android TV / Google TV keep every feature.
+  - Home theme: background colour, accent colour, wallpaper and name, with automatic light/dark
+    text contrast.
+  - Clean home: full-screen wallpaper, your name, a large clock and date, current weather from the
+    public IP, a row of your installed apps and quick actions. Registers for CATEGORY_HOME: Android TV
+    and Google TV offer it as the system Home; Fire OS 5 ignores third-party Home apps entirely.
+  - Diagnostics: telemetry sinkhole state, shell access, real DNS answers for the telemetry domains,
+    storage, memory and which catalog packages are installed.
+  - Debloat & telemetry: package disabling via root/self-ADB (verified with pm list packages -d),
+    plus a rootless DNS sinkhole that blocks telemetry and ad domains for every app.
+  - Speedup & storage: clear log buffers, stop background apps, disable/restore animations,
+    trim caches / filesystem where permitted, scan and bulk-delete installers, backups,
+    app caches and downloads.
+  - Restore: re-enable everything this app disabled and restore animation scales.
+
+Runs on Fire TV (Fire OS 5+), Android TV and Google TV.
+Nothing is ever uninstalled; every action is re-runnable.
+
+New in 1.2.10 - settings survive a restart
+  - Telemetry blocking is now stored as your decision, not as the service's momentary state
+    (`Store.blockingDesired()`). Turned on, it comes back by itself after every restart; turned off,
+    it stays off. A visible "Keep blocking after a reboot" checkbox on the Debloat screen lets you
+    change the decision even while the sinkhole is already stopped.
+  - The boot receiver restarts the sinkhole, then retries at +20 s and +60 s, because this firmware's
+    VPN framework answers the first establish() call at boot with null. Every tunnel is checked
+    against ConnectivityManager; a descriptor without a VPN network is discarded and retried instead
+    of being reported as active, and a 30 s watchdog re-establishes the tunnel if another VPN takes
+    the slot later. The landing screen, Diagnostics and the Debloat screen all report that same
+    checked state, so none of them can say "on" for a tunnel that is not attached.
+  - Every Debloat package tick and every Speedup action tick is stored per item, so selections are
+    restored exactly as left. Theme, name, wallpaper, boot-home choice and the weather cache were
+    already in shared preferences and continue to persist.
+  - Status text distinguishes "off" from "set to run, waiting for the VPN slot".
+
+Verified on the connected device (Fire TV Stick AFTT, Fire OS 5.2.9.5, Android 5.1.1, SDK 22)
+  - Blocking ON, then `adb reboot`: logcat shows
+      boot: receive android.intent.action.BOOT_COMPLETED (uptime 102197 ms)
+      boot: telemetry blocking restarted
+      vpn: establish returned null; vpn consent present; attempts left 3
+      vpn: tunnel up, dns sinkhole active
+    and at ~70 s uptime `dumpsys connectivity` lists 1 VPN network while
+    `ping device-metrics-us.amazon.com` answers "unknown host", i.e. the sinkhole is enforcing
+    again without any user action. The log also shows `vpn: blocked app-measurement.com`.
+  - Blocking OFF (logcat "blocking: desired off (user stopped it)"), then `adb reboot`: logcat shows
+      boot: receive android.intent.action.BOOT_COMPLETED (uptime 50819 ms)
+      boot: telemetry blocking is off by choice, not starting
+    no TelemetryVpn service is created, `dumpsys connectivity` lists 0 VPN networks and the telemetry
+    domain resolves normally. The choice is honoured in both directions.
+  - Known interference: the same stick has Blokada (org.blokada.fyra) and VPN Unlimited installed and
+    Blokada starts at boot. Android allows one VPN at a time, and the system log shows
+    `Vpn: Switched from com.debloattv.app to org.blokada.fyra`. The app now reports "the VPN slot is
+    taken" and retries; it cannot take the slot back while the other VPN holds it.

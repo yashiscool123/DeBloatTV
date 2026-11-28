@@ -1,0 +1,370 @@
+# AGENTS.md — DeBloatTV
+
+Personalised agent contract for this repository. It is adapted from the structure of
+`F:\New OpenCode Project\YS IPTV\.agents\AGENTS.md`, rewritten around what DeBloatTV actually is:
+a rootless debloat / de-telemetry / speedup app for Fire TV, Android TV and Google TV, plus a local
+Bun web tool that discovers and connects ADB devices.
+
+Two halves, one repo:
+
+| Half | Path | Stack |
+|---|---|---|
+| TV app | `android/` | Java (no AndroidX, no Gradle), built with SDK tools via `android/build.ps1` |
+| Desktop tool | `src/`, `public/`, `scripts/`, `DebloatTV.bat` | Bun HTTP server on `127.0.0.1:4747`, plain HTML/CSS/JS, no npm dependencies |
+
+---
+
+## 1. Core Responsibilities
+
+- Ship an app that performs real debloat, telemetry suppression and speedup work — never a mockup,
+  never a dry run, never a placeholder action that cannot execute.
+- Keep every action re-runnable: disable is skipped when already disabled, deletes are skipped when
+  the file is gone, restore always has a list.
+- Never uninstall packages, never touch user data outside what the user ticked.
+- Stay honest about firmware limits: report the device's own error instead of a friendly fiction.
+- Keep the desktop tool a loopback-only, single-user utility.
+
+## 2. Hard Device Truths (verified, do not re-litigate)
+
+Target device: Amazon **AFTT** (Fire TV Stick 2nd gen), **Fire OS 5.2.9.5**, Android **5.1.1**,
+**SDK 22**, ~895 MB RAM, at `192.168.1.27:5555`.
+
+Verified on that device:
+
+- `pm disable-user --user 0`, `pm disable` → `SecurityException: Permission Denial ... uid=2000`.
+  Fire OS 5 denies package-state changes even to the `adb shell` uid.
+- `pm hide` returns `new hidden state: false` and changes nothing. Do not build on it.
+- `pm grant` of signature permissions (`CHANGE_COMPONENT_ENABLED_STATE`) is refused.
+- `pm trim-caches` → `SecurityException ... CLEAR_APP_CACHE`; `pm clear` on other apps is unavailable.
+- `settings put global` from an app needs **WRITE_SETTINGS** on this build (WRITE_SECURE_SETTINGS
+  alone is not enough). `READ_LOGS` and `WRITE_SECURE_SETTINGS` are only obtainable with
+  `adb shell pm grant com.debloattv.app ...`.
+- The device's own adbd refuses connections that originate on the device: loopback connects are
+  dropped, and unaccepted sockets pile up in the listen queue and can wedge adbd for the PC too.
+  Therefore the app probes **127.0.0.1 only**, once, with short timeouts, and caches the failure.
+  Never re-add the device's own LAN address as a candidate.
+- A VPN without a default route is never used as the resolver. The DNS blocker works by routing the
+  physical network's IPv4 DNS servers (`1.1.1.1`, `8.8.8.8`, `1.0.0.1` here) into the tunnel as
+  `/32` routes, and must run as a **foreground service** or Fire TV reaps it.
+- Fire OS 5 has no `sort`, `head`, `wc`, `nc`, `toybox`, no `su`, and `settings` has no `list`
+  subcommand. Do not assume GNU/BusyBox tools in on-device scripts.
+
+Consequence: on this firmware, package disabling cannot execute. The app must say so, show the raw
+`SecurityException`, and point at the DNS blocker (which does work). On rooted boxes or Android
+TV / Google TV firmware that permits it, the same `pm disable-user` path executes and is verified
+with `pm list packages -d`.
+
+## 3. Task Persistence
+
+- Persistent state lives in `SharedPreferences` through `app/Store.java`: applied packages,
+  animation backups, blocking-enabled flag.
+- Nothing important may live only in an Activity field; assume the process can be killed between
+  screens.
+- Reports are written to `/sdcard/DebloatTV/` by `Store.writeReport(...)`. Keep them additive and
+  timestamped; never overwrite an earlier report.
+
+## 4. Failure Recovery
+
+- The blocker must come back after a reboot when the user left it on (`BootReceiver` +
+  `Store.blockingEnabled()`), and must survive process death (foreground service).
+- The ADB probe must fail fast (~8 s total), never hang a screen, and never spam adbd.
+- On a refused connection, report the firmware error verbatim, then offer the path that works.
+- Deleting a file: try `File.delete()` first, then `rm -rf` through the shell; verify the file is
+  actually gone before counting it as reclaimed.
+- If a device stops answering ADB entirely, tell the user to reboot the TV; do not loop reconnects.
+
+## 5. Verification Discipline
+
+A feature counts as done only after it was exercised and the device state was read back.
+
+- Build: `powershell -File android/build.ps1 -Release -Version X.Y.Z -VersionCode N` must exit 0.
+- Install: `adb -s 192.168.1.27:5555 install -r android/dist/DebloatTV-X.Y.Z-universal.apk`.
+- Check the effect, not the UI:
+  - logs cleared → `adb shell logcat -d -s <TAG>` is empty
+  - animations → `adb shell settings get global window_animation_scale`
+  - blocker → `adb shell dumpsys connectivity | grep "type: VPN"` plus `ping` of a blocked and an
+    allowed domain
+  - deletion → `adb shell ls` and free space
+  - package disabling → `adb shell pm list packages -d`
+- Raw device output goes into the on-screen log and logcat tag `DebloatTV`.
+- Never report "works" for something only compiled. Say what was exercised, what was not, and why.
+
+Shell mechanics on this machine: Git Bash; `adb` at
+`%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`; wrap adb calls in `timeout`; prefix paths that
+start with `/` with `MSYS2_ARG_CONV_EXCL='*'` so MSYS does not rewrite them.
+
+## 6. User Confirmation
+
+- Ask before anything irreversible or surprising: uninstalling, clearing another app's data,
+  disabling a package the user did not tick, changing global settings outside the app's own scope.
+- Bulk file deletion always requires explicit ticks. "Select all" must never include the user's own
+  backups by default.
+- Never start the VPN blocker silently; it changes device networking and needs system consent.
+
+## 7. Reliability & Resource Management
+
+- Target 895 MB RAM: no bitmaps bigger than the screen, no unbounded lists, no polling loops that
+  outlive the screen (`Handler` callbacks removed in `onPause`).
+- Screens share one shell session (`Access`), never one per tap.
+- Close sockets, streams and tunnels in `shutdown()`; `stopForeground(true)` on stop.
+- Keep the APK dependency-free and small (currently ~237 KB). No native libraries — the APK must stay
+  universal (arm, arm64, x86, x86_64).
+
+## 8. Code Map (read before editing)
+
+```
+android/
+  AndroidManifest.xml      permissions, activities, VPN service, boot receiver
+  build.ps1                aapt2 -> javac -> d8 -> zipalign -> apksigner, release + dist bundle
+  make-icons.ps1           mipmaps, adaptive icon, Fire TV banner from art/icon-source.png
+  java/com/debloattv/app/
+    MainActivity           landing screen, access status, blocking status
+    DebloatActivity        package control + DNS blocker toggle + live counters
+    SpeedupActivity        logs, RAM, caches, animations, fstrim, bulk storage reclaim
+    RestoreActivity        pm enable for recorded packages, animation restore
+    TelemetryVpn           VpnService DNS sinkhole (foreground), /32 routes to physical resolvers
+    Blocklist              telemetry/ad domains
+    BootReceiver           restarts the blocker after boot
+    Adb / Shell / Keys     self-ADB client, root-first shell, RSA key in prefs
+    Catalog                package lists + protected-package guard
+    Store / Ui / Cleanup / Access
+  res/                     values, drawable selectors, generated icons and banner
+  art/icon-source.png      source artwork for the icon pipeline
+  dist/                    release artifacts (apk, sha256, RELEASE-<version>.txt)
+src/                       desktop tool: adb.ts, scanner.ts, transfer.ts, server.ts
+public/                    index.html, app.js, style.css
+scripts/debloattv.ps1      Windows lifecycle for the desktop tool
+```
+
+## 9. Engineering Guidelines
+
+- Java 8 language level, no third-party libraries, views built in code, one Activity per screen.
+- Every user-visible action must map to a real call: `shell.run(...)`, `Settings.Global.putInt`,
+  `ActivityManager.killBackgroundProcesses`, `File.delete`, `VpnService.establish`.
+- Guard destructive on-device work with `Catalog.isProtected(...)` (Android core, TV middleware,
+  launcher, input, Play services, OTA).
+- Keep the desktop tool dependency-free and loopback-only; do not expose new network surfaces.
+- Prefer editing existing files over adding new modules.
+
+## 10. Documentation
+
+- `README.md` documents the desktop tool; keep it accurate when that half changes.
+- Every release writes `android/dist/RELEASE-<version>.txt` (version, versionCode, size, SHA-256,
+  module summary, known limits).
+- Device/firmware findings that cost real debugging time belong in section 2 of this file.
+- When something is knowingly broken, record it (`KnownIssues.md` at the repo root if it grows) and
+  mention it in the release notes; do not bury it.
+
+## 11. Build Automation
+
+- One entry point: `android/build.ps1`.
+  - `-Release` signs with `android/release.keystore` and writes `android/dist/`.
+  - `-Install` pushes to the connected device.
+- The build regenerates icons, compiles resources, dexes, zipaligns and verifies the signature.
+  A build that skips `apksigner verify` is not finished.
+- Toolchain: JDK 21 (`C:\Program Files\Android\openjdk\jdk-21.0.8`), build-tools `36.0.0`,
+  `platforms/android-34/android.jar`. There is no Gradle and no Android Studio project.
+- Always produce a **universal** APK: `minSdk 21`, `targetSdk 34`, no `lib/` entries.
+- Auto check-in to GitHub after every feature.
+
+
+## 12. Release & Versioning Rules
+
+- Routine fix / feature: patch bump, e.g. `1.0.1 → 1.0.2`.
+- Notable feature set: minor bump, e.g. `1.0.x → 1.1.0`.
+- Rework or breaking change: major bump, `1.x → 2.0.0`.
+- Always increment `versionCode` by +1 per release, and pass it explicitly:
+  `-Version 1.0.2 -VersionCode 4`.
+- A release consists of: APK + `.sha256` + `RELEASE-<version>.txt` in `android/dist/`, and the same
+  version installed on the target device.
+- Never delete or rotate `android/release.keystore` or `release-keystore.txt`: updates only install
+  over the existing app when signed with the same key. Never print the password.
+- Commit only when the user asks; commit source and docs, never `dist/*.apk`, keystores or captured
+  screenshots of the user's TV unless asked.
+
+## 13. Grounding & Hallucination Control
+
+- Never claim a package, permission, setting or command exists on Fire OS 5 without checking it on
+  the device.
+- Never invent package names, domains or firmware behaviour. `Catalog` and `Blocklist` are the
+  sources of truth for those lists.
+- If a capability cannot be verified (no second device, no root), say so explicitly: "cannot verify
+  here" is a valid answer, an invented success is not.
+- Quote device output when explaining a refusal; do not paraphrase it into something softer.
+- Never describe a button as working because the code path exists.
+
+## 14. Testing & Validation
+
+- There is no unit-test harness in this repository; do not pretend coverage numbers exist.
+- Validation is: build exits 0, signature verifies, APK installs, the touched screen renders, and the
+  device state changes as intended (section 5).
+- For the desktop tool: `bun run start`, open `http://127.0.0.1:4747`, exercise the changed endpoint.
+- Report anything that could not be run (device asleep, adb offline, no root) as a limitation.
+
+## 15. Security & Secrets
+
+- The desktop tool binds loopback only; keep it that way.
+- Signing material and passwords stay local. Never paste them into chat, logs, code or commit
+  messages.
+- Do not add telemetry, analytics or network calls to the TV app. It talks to the device and to DNS
+  resolvers only.
+- Keep `aapt2`/`d8` invocations free of user-supplied paths from untrusted input.
+
+## 16. Bad Decisions to Avoid
+
+- Re-adding self-ADB LAN candidates, long ADB timeouts, or retry loops that wedge adbd.
+- A "blocker" that only logs intent, or a debloat screen that reports success without
+  `pm list packages -d` confirmation.
+- Blocking domains that break playback (Prime Video ads/CDN) instead of telemetry.
+- A VPN with a default route (it captures all traffic and breaks the device).
+- Adding AndroidX, Gradle, or a UI framework "for convenience".
+- Baking `versionName`/`versionCode` into the manifest instead of the build parameters.
+- Committing build outputs, keystores, or TV screenshots into the repository.
+
+## 17. Firmware findings on the test stick (2026-11)
+
+- Model AFTT, Fire OS 5.2.9.5, Android 5.1.1 (SDK 22), 895 MB RAM, at 192.168.1.27:5555.
+- There is **no `cmd` binary**: `/system/bin/sh: cmd: not found`. Anything built on
+  `cmd package ...` (including `set-home-activity`) cannot work here; use `pm`, `am`, `settings`.
+- A third-party `CATEGORY_HOME` app is ignored by Fire OS. With `HomeActivity` installed and
+  focused, `dumpsys activity activities` still reported
+  `mResumedActivity: com.amazon.tv.launcher/.ui.HomeActivity_vNext`. Report the clean home as an
+  in-app home on Fire TV, and as a real system Home only on Android TV / Google TV.
+- `uiautomator dump` on this build writes an empty hierarchy for some windows; prefer screenshots
+  and `dumpsys activity`.
+- Injected input (`input keyevent`, `input tap`) can land in whatever window Fire OS puts in front,
+  not in the app that was just started. Do not drive the remote blindly while verifying UI; the
+  owner may also be using the TV.
+- Adb self-connect, `pm disable-user`, `pm trim-caches` and protected-package behaviour are as
+  recorded in sections 5 and 13; nothing in 1.1.0 changes that.
+
+## 18. Capability gating and theming (1.2.x)
+
+- `Capabilities.java` is the single place that decides what this firmware can do:
+  `packageControlUnavailable()` is true for Amazon devices on SDK <= 22; `homeReplacementPossible()`
+  is false for all Fire OS. Screens must ask it instead of running a doomed command.
+- On Fire OS 5 the Debloat checkboxes are disabled and unchecked, the run button is disabled, and a
+  banner quotes the refusal. Nothing is attempted. On Android TV / Google TV nothing is gated.
+- `Theme.java` holds colour maths (luminance, scrim, shade, hex parse); `Wallpapers.java` owns
+  scanning, copying and downscaling pictures. Home colours and wallpaper live in `Store`
+  (`home_background`, `home_accent`, `home_wallpaper`) and are re-applied in `HomeActivity.onResume`.
+- App tiles keep their own dark card and a fixed light label, so a light page background does not
+  make app names invisible.
+- Screen coordinates: the stick is **1920x1080**. `screencap` returns native pixels, so a 960 px
+  preview must be scaled by 2 before using `input tap`. A tap on a non-button TextView in the home
+  chip row sometimes only focuses it; a second tap activates it.
+
+## 19. Boot behaviour on Fire OS 5 (1.2.6)
+
+- `BOOT_COMPLETED` is an **ordered** broadcast on this firmware and is queued behind Amazon's own
+  boot broadcasts. With the receiver at priority 0 it was never invoked at all (no log, no
+  `onRecDuration` in `dumpsys activity broadcasts`, and the record sat with `dispatchTime=--`
+  behind ~69 active ordered broadcasts). Declaring `android:priority="1000"` on the filter made it
+  run at about 51 s of uptime.
+- The receiver also listens for `QUICKBOOT_POWERON`, `SCREEN_ON` and `USER_PRESENT`, and only opens
+  the clean home while `SystemClock.elapsedRealtime() < 4 min`, so ordinary wake-ups are not
+  hijacked. An 8 s alarm retries in case the launcher draws over the activity.
+- The boot home is opt-in (`Store.startHomeOnBoot()`, default false, checkbox on the landing
+  screen). It does not give the app the Home key: pressing Home still shows Amazon's launcher.
+- Verifying a boot feature means `adb reboot`, waiting for `sys.boot_completed`, then reading
+  `dumpsys activity activities` and `logcat -s DebloatTV`; a screenshot alone cannot tell whether
+  the launcher or the app is in front.
+
+## 20. Persisting the telemetry sinkhole across restarts (1.2.10)
+
+- `Store.blockingDesired()` is the user's decision and the only source of truth. The Debloat screen,
+  the boot receiver and the status texts all read it; the running service is never used as a proxy
+  for the choice, because Fire OS tears the VPN down at will.
+- The first `builder.establish()` after boot returns **null** even though `VpnService.prepare()`
+  reports consent (`vpn: establish returned null; vpn consent present`). Retry instead of giving up:
+  the service retries through `BootReceiver.retryBlocking()` (5 s), the boot receiver alarms at +20 s
+  and +60 s, and `HomeActivity.onResume` asks again. In practice the sinkhole is enforcing ~70 s
+  after `adb reboot` without any user action.
+- `establish()` can also return a descriptor for a tunnel the system never attaches (Fire OS reports
+  `Attempting to register duplicate agent for type 17`). `TelemetryVpn.isActive()` therefore asks
+  `ConnectivityManager` for a `TRANSPORT_VPN` network; a descriptor without one is discarded,
+  `stopSelf()` runs, and the retry alarm starts a clean instance.
+- Android allows one VPN at a time and this stick has Blokada (`org.blokada.fyra`) installed, which
+  auto-starts at boot. `logcat` shows `Vpn: Switched from com.debloattv.app to org.blokada.fyra` and
+  the sinkhole goes dead. A 30 s watchdog in the service detects the missing VPN network, reports
+  "another VPN took the tunnel" and retries every 30 s, but the app cannot reclaim the slot while
+  the other VPN holds it. Never report "Active" from the service's own flag.
+- Use `dumpsys connectivity | grep -c "type: VPN"` (expect 1), `ping device-metrics-us.amazon.com`
+  (expect "unknown host") and `logcat -s DebloatTV` together when checking that blocking is real.
+
+## 21. TV remote navigation, theme swatches, weather interval (1.3.0)
+
+- A screen with no focused view ignores the D-pad completely. `Ui.screen()` posts
+  `Ui.focusFirst(root)` and `HomeActivity` focuses its first tile (or first chip when there are no
+  apps), so every screen opens usable with a remote.
+- Selectable text is a focus trap on API 21: `TextView.setTextIsSelectable(true)` makes the view
+  focusable, so the log panes are explicitly made non-focusable in `Ui.log()`.
+- A focused `EditText` swallows D-pad up/down (it moves the cursor and never leaves the view).
+  `ThemeActivity.allowDpadEscape(...)` re-routes those two keys to `focusSearch`, and the theme
+  screen puts its colour swatches before the name field so the first stop is not a text box.
+- Colour swatches are plain `View`s: they need `setFocusable(true)`, `setFocusableInTouchMode(true)`,
+  `setClickable(true)` and a `contentDescription` for accessibility. `styleDot` draws three distinct
+  states (white ring = focus, accent ring = selected, faint ring = plain). Focus and selection both
+  write the hex into the field via `showHex`, which is what "hex picked up from the selection" means.
+- Interval/preset controls use `Ui.chip` + `Ui.styleChip` with `res/drawable/chip_bg.xml`, which has
+  `state_focused` before `state_selected` so the focus ring is never hidden by the selected fill.
+- Weather refresh is scheduled, not polled: `HomeActivity` posts `weatherRefresh` for
+  `Store.weatherIntervalMinutes()` after every successful fetch, and on resume when the cached
+  reading is older than the interval. The note reads "x min ago · every N min". The interval lives in
+  `Store` (`weather_interval_minutes`, clamped 1..1440, presets in `Store.WEATHER_INTERVALS`) and is
+  set in Theme & weather. It only refreshes while the clean home is on screen; there is no weather
+  background service.
+- `uiautomator dump` DOES work for this app's own windows on this firmware (it returns an empty
+  hierarchy only for some Amazon windows), and `focused="true"` plus `bounds` in the dump is the
+  cheapest way to verify D-pad traversal without a screenshot:
+  `adb shell uiautomator dump /sdcard/ui.xml; adb shell cat /sdcard/ui.xml | tr '<' '\n<' | grep 'focused="true"'`.
+  Key events for the same checks: `input keyevent 20/19/21/22` (down/up/left/right), `23` (OK), `4` (back).
+- Looping `uiautomator dump` every ~1 s wedges adbd on this stick: the device still answers ping but
+  `adb devices` shows `offline` and only a reboot of the TV clears it. Dump sparingly, add sleeps of
+  2 s+, and never put a dump inside a tight 60-iteration loop.
+
+## 22. Wallpaper modes, home widgets, prerequisites (1.4.0)
+
+- `Store.wallpaperMode()` is one of `colour`, `gradient`, `picture`, `rotate`, `online`. Installs
+  from before 1.4.0 fall back to `picture` when a wallpaper path exists, otherwise `colour`.
+- Gradient stops live in `Store.gradientStart()` / `gradientEnd()`. Text colour is computed from
+  `Theme.blend(start, end)` so a light gradient does not get light text.
+- Rotation: `HomeActivity.advanceWallpaper()` reads `Wallpapers.picturesIn(folder)` (recursive, up to
+  4 levels), picks the next in order or a random different one, stores it as `currentPicture` with a
+  timestamp and schedules the next change for `rotateMinutes`. Because the timestamp is persisted the
+  interval is honoured across restarts instead of reshuffling on every resume.
+- Online: `WallpaperOnline` queries `https://wallhaven.cc/api/v1/search?q=<category>&categories=111
+  &purity=100&sorting=random&atleast=1920x1080` (public, SFW, no key), returns six suggestions with
+  thumbnails, and `Wallpapers.download()` stores full images under `files/wallpapers/`. Thumbnails
+  are cached as `thumb-<hash>.jpg` in the same folder.
+- Home widgets are flags in `Store` (`show_clock`, `show_weather`, `show_ip`, `show_memory`,
+  `show_storage`, `show_cpu`, `show_network`, `show_bandwidth`). `Stats` reads them from public APIs
+  and `/proc/stat`; CPU and bandwidth are deltas between two samples, so the first reading after a
+  screen opens is a dash - that is expected, not a bug. The stats tick only runs while the home is
+  resumed and at least one live widget is on.
+- All launcher apps are listed (cap 200, was 24). Apps without a launcher entry cannot be tiles;
+  there is no way to launch them.
+- `Prerequisites.all(context, shell)` is the single place that decides what is missing. The landing
+  screen renders a tick or a cross per item and a Re-check button; a cross never blocks the rest of
+  the app.
+- Undo paths: `Store.resetHome()` (everything), `Store.resetWidgets()` (widget flags), `Wallpapers.clear()`
+  (picture file), all wired to the Restore screen and to the theme screen's Reset home action.
+
+## 23. In-app ad blocking (1.4.1)
+
+- `Blocklist` has two lists: `telemetry()` (36 domains, always blocked) and `ads()` (84 domains,
+  blocked while `Store.blockInAppAds()` is true, the default). `Blocklist.active(boolean)` is the
+  one set the VPN matches; `Blocklist.isBlocked(host, boolean)` is the same decision for tests.
+- Never block content hosts. `amazon.com`, `www.amazon.com`, `m.media-amazon.com`, the AIV/AVOD CDNs
+  and `graph.facebook.com` (login, not Audience Network) must stay resolvable or playback and sign-in
+  break. Ads stitched into a stream from the content host, and ads fetched from hardcoded IPs, cannot
+  be removed by DNS at all - say so instead of implying a full ad blocker.
+- `TelemetryVpn` snapshots the active set when the tunnel opens and logs its size. `ACTION_RELOAD`
+  (via `TelemetryVpn.reload(context)`) shuts the tunnel down and re-opens it so a toggle applies at
+  once; the boot path re-reads the same flag on its own.
+- Matching is suffix based (`name` equals a domain or ends with `.domain`) and iterates stored
+  suffixes instead of allocating a set per packet. The previous per-packet `new HashSet(...)` was
+  the single hottest allocation in the DNS worker.
+- `Blocklist.java` has no Android imports, so its matching can be checked on the host JVM with
+  `javac Blocklist.java Check.java` in a temp folder. Do that when the device is unavailable; the
+  APK build does not exercise any blocking logic.

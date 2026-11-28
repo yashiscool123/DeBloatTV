@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DebloatTV</string>
+    <string name="subtitle">Debloat, de-telemetry and speed up Android TV, Google TV and Fire TV</string>
+</resources>

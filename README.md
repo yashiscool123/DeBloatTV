@@ -1,0 +1,497 @@
+# DeBloatTV
+
+DeBloatTV is a small local web app that finds **ADB-enabled devices** on your network — Fire TV
+sticks, Android TVs, phones and tablets with wireless debugging — lists what it found, and opens
+ADB connections to **one or many** of them at once.
+
+It runs entirely on your own computer: a [Bun](https://bun.sh) HTTP server on
+`http://127.0.0.1:4747` and a static page in your browser. Nothing is uploaded anywhere.
+
+---
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Prerequisites](#prerequisites)
+- [Quick start (one-click)](#quick-start-one-click)
+- [Installing (deploy) and removing](#installing-deploy-and-removing)
+- [Running manually](#running-manually)
+- [Files, downloads and backups](#files-downloads-and-backups)
+- [Configuration](#configuration)
+- [How discovery and connecting work](#how-discovery-and-connecting-work)
+- [HTTP API](#http-api)
+- [Project structure](#project-structure)
+- [Troubleshooting](#troubleshooting)
+- [Limitations](#limitations)
+
+---
+
+## What it does
+
+| Feature | Details |
+| --- | --- |
+| Network scan | Sweeps the local subnet for open ADB ports (default `5555`), plus SSDP/DIAL discovery for Fire TV and Cast devices. |
+| mDNS discovery | Asks the local `adb` server for `_adb-tls-connect._tcp` / `_adb._tcp` services, so Android 11+ **Wireless debugging** endpoints on random ports are found too. |
+| Known devices | Devices already registered with `adb` (USB or network) are merged into the list. |
+| Identification | Reads `getprop` for model, manufacturer, brand, Android/Fire OS version, build and serial. |
+| Connect one | Per-device **Connect over ADB** button with authorization handling ("Allow USB debugging?"). |
+| Connect many | **Connect all ADB devices** connects every discovered ADB endpoint concurrently and reports per-device results. |
+| Sessions | A live **ADB connections** panel lists every session (network and USB) with a Disconnect button. |
+| Upload | Pushes files from this computer to a folder on the device (`adb push`). |
+| Download | Pulls a file or folder from the device into local storage and offers it as a browser download. |
+| Device backup | Creates a full `adb backup` archive (`.ab`) of apps and shared storage. |
+| App backup | Pulls installed APKs — every third-party app or the packages you name. |
+| Saved files | Every download and backup is listed with size, path and a download link. |
+| Diagnostics | Shows open ports, MAC address, discovery sources, `adb` state and actionable notes. |
+
+---
+
+## Prerequisites
+
+### Required for running
+
+| Requirement | Notes |
+| --- | --- |
+| **Windows 10/11** | The `DeBloatTV.bat` launcher, shortcuts and uninstall entry are Windows-only. macOS/Linux can run the server manually (see [Running manually](#running-manually)). |
+| **Bun 1.1 or newer** | Tested with 1.4.2. Install from a PowerShell window:<br>`powershell -c "irm bun.sh/install.ps1 | iex"`<br>Afterwards `bun --version` must work in a **new** terminal. |
+| **Android platform-tools (`adb`) 1.0.41+** | Needed to connect and to read device properties. Download: <https://developer.android.com/tools/releases/platform-tools>. `adb mdns services` (used for wireless-debugging discovery) also requires this version. |
+| **PowerShell 5.1+** | Ships with Windows 10/11. The launcher calls it with `-ExecutionPolicy Bypass`, so no policy change is required. |
+| **Free TCP port 4747** | The server binds `127.0.0.1` only. Override with `DEBLOATTV_PORT` if the port is taken. |
+| **Same network as the device** | The computer and the device must be on the same subnet/VLAN, with Wi-Fi client isolation disabled. |
+| **ADB enabled on the device** | See [Preparing a device](#preparing-a-device). |
+
+No administrator rights are needed: the app is user-scoped (`%LOCALAPPDATA%`, `HKCU` registry,
+per-user shortcuts) and listens on loopback only, so no firewall rule has to be opened.
+
+### Required for deploying
+
+`Deploy` installs a copy of the app for the current Windows user. It needs the same items plus:
+
+| Requirement | Notes |
+| --- | --- |
+| Bun installed and on `PATH` (or in a default location) | Verified by the deploy step. The deployed launcher reads it at start time. |
+| `adb` installed **or** `ADB_PATH` set | Deploy warns if it cannot find `adb`; the app still scans, but cannot connect or identify devices until `adb` is available. |
+| Write access to your own profile | `%LOCALAPPDATA%\DeBloatTV`, `%APPDATA%\Microsoft\Windows\Start Menu\Programs`, Desktop and `HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall`. |
+| ~2 MB free disk space | Source, scripts and logs. |
+
+### Optional
+
+| Variable | Purpose |
+| --- | --- |
+| `DEBLOATTV_PORT` | Port for the local server (default `4747`). |
+| `ADB_PATH` | Full path to `adb` if it is not on `PATH` (e.g. `C:\platform-tools\adb.exe`). |
+| `ANDROID_HOME` / `ANDROID_SDK_ROOT` | The app looks for `platform-tools\adb.exe` under these. |
+| `FREEBUFF_BUN` | Bun executable used by the launcher when `bun` is not on `PATH`. |
+| `DEBLOATTV_STORAGE_DIR` | Where downloads and backups are written (default `storage\` in the app folder). |
+
+`adb` is located in this order: `ADB_PATH` → `PATH` → `ANDROID_HOME` / `ANDROID_SDK_ROOT` →
+`%LOCALAPPDATA%\Android\Sdk\platform-tools` → the usual macOS/Linux locations → `C:\platform-tools`.
+
+---
+
+## Quick start (one-click)
+
+Double-click **`DeBloatTV.bat`** and pick an action:
+
+```
+  ==========================================================
+   DeBloatTV  -  find and connect ADB devices
+  ==========================================================
+
+   1  Start       Run the app and open it in your browser
+   2  Stop        Stop the background server
+   3  Deploy      Install locally (shortcuts + uninstall entry)
+   4  Uninstall   Remove the local installation
+
+   Q  Quit
+```
+
+The same actions can be run directly, which is what the created shortcuts do:
+
+```bat
+DeBloatTV.bat start       :: start the server and open http://127.0.0.1:4747
+DeBloatTV.bat stop        :: stop the background server
+DeBloatTV.bat deploy      :: install a copy for this user, with shortcuts
+DeBloatTV.bat uninstall   :: stop, remove shortcuts, registry entry and installed files
+DeBloatTV.bat status      :: show what is running and where everything lives
+```
+
+Advanced flags are passed through to the PowerShell script:
+
+```bat
+DeBloatTV.bat deploy -SkipShellIntegration
+DeBloatTV.bat deploy -InstallDir "D:\Tools\DeBloatTV"
+```
+
+| Flag | Effect |
+| --- | --- |
+| `-InstallDir <path>` | Install/run from a different folder (default `%LOCALAPPDATA%\DeBloatTV`). Useful for portable installs and testing. |
+| `-SkipShellIntegration` | Skip the Start Menu shortcut, desktop shortcut and Apps & features entry. |
+
+`start` prints errors and stays open if something fails; on success the window closes and the
+browser opens. `bun run dev` remains the way to work on the code with hot reload.
+
+---
+
+## Installing (deploy) and removing
+
+`DeBloatTV.bat deploy` is a per-user install — no admin prompt, no system-wide changes.
+
+**It performs these steps**
+
+1. Checks Bun (required) and `adb` (warned if missing), then prints both paths.
+2. Creates `%LOCALAPPDATA%\DeBloatTV` with `app\`, `logs\` and `install.json`.
+3. Copies `package.json`, `src\`, `public\`, `scripts\`, `DeBloatTV.bat` and `README.md` into `app\`.
+4. Creates `DeBloatTV.lnk` in the Start Menu and on the Desktop; both run
+   `%LOCALAPPDATA%\DeBloatTV\app\DeBloatTV.bat start`.
+5. Registers an **Apps & features** entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\DeBloatTV`
+   whose uninstall command is `app\DeBloatTV.bat uninstall`.
+
+**Layout after deploy**
+
+```
+%LOCALAPPDATA%\DeBloatTV\
+├─ app\                  installed copy, launch it from here
+│  ├─ DeBloatTV.bat      one-click launcher (menu, start/stop/deploy/uninstall/status)
+│  ├─ scripts\debloattv.ps1
+│  ├─ src\  public\
+│  ├─ package.json  README.md
+│  └─ storage\            downloads and backups (created on first use)
+├─ logs\server.log       server stdout/stderr, appended on every start
+├─ run-server.cmd        generated launcher used for the background process
+├─ debloattv.pid         PID of the running server (removed by stop)
+└─ install.json          version, install date, source folder, bun/adb paths, port
+```
+
+Run `%LOCALAPPDATA%\DeBloatTV\app\DeBloatTV.bat start` (or the shortcut) to start it.
+When that installed copy runs, it keeps its logs, PID file and launcher in the install folder —
+including for custom `-InstallDir` locations.
+
+**Removing it**
+
+- Use `DeBloatTV.bat uninstall`, the *DeBloatTV* desktop/Start Menu shortcut's target, or
+  *Settings → Apps → Installed apps → DeBloatTV → Uninstall*.
+- Uninstall stops the server, deletes both shortcuts, removes the registry entry and deletes the
+  install folder (`%LOCALAPPDATA%\DeBloatTV` by default). Bun and Android platform-tools are **not** touched.
+- If you uninstall while running the installed copy, the folder is deleted a moment after the
+  script exits (Windows locks running files).
+- Uninstalling never deletes the source folder you are developing in.
+
+---
+
+## Files, downloads and backups
+
+Select a device, connect to it, then use the **Files & backups** panel. Every action runs on the
+connected serial, shows its log lines, and keeps running if you switch panels. Buttons stay
+disabled until a device is connected.
+
+| Action | What it does | Where it goes |
+| --- | --- | --- |
+| **Upload** | Pushes the files **and/or folders** you pick to the device folder you enter (default `/sdcard/Download`). Picked sub-folders are recreated on the device. | On the device |
+| **Download** | Pulls one or more device files **or folders** (`adb pull`), one path per line; folders are pulled with their sub-folders. A single resulting file is offered to the browser automatically. | `storage\downloads\<timestamp>\` |
+| **Device backup** | Runs `adb backup -apk -shared -all`, the full Android backup archive. | `storage\backups\device\*.ab` |
+| **App backup** | Pulls APKs with `pm path` + `adb pull` for the packages you list, or for every third-party app when the field is blank. | `storage\backups\apps\<timestamp>\<package>\` |
+
+**Saved files** lists everything in `backups\` and `downloads\` with a download link, so a device
+backup, a pulled photo and an APK all come back through the browser.
+
+Notes
+
+- Upload: pick individual files with **Files**, or a whole folder with **Folders**. Folder picks keep
+  their structure (`Shows/S01E01.mp4` lands in `<device folder>/Shows/S01E01.mp4`); the picked folder's
+  own name is not recreated, so choose the target folder first.
+- Download: enter one device path per line. Every path may be a file or a folder; folders arrive with
+  all their sub-folders. With several paths each one gets its own numbered folder under the download
+  folder, so same-named files do not collide.
+- The device path must be absolute, e.g. `/sdcard/Download` or `/storage/emulated/0/My Files/DCIM`.
+  Spaces are allowed; paths are passed to `adb` as separate arguments and quoted for `adb shell`.
+- Device backups need confirmation on the device screen (“Now unlock your device and confirm the
+  backup operation”). `adb backup` is deprecated and many Android 12+ or Fire OS builds ignore it;
+  the panel reports that instead of writing an empty file. Downloading `/sdcard` or backing up APKs
+  works everywhere.
+- App backups contain the APK files (including split APKs), not the app's private data.
+- Limits: 500 files per upload, 50 download paths per request, 512 MB per request, 200 packages per
+  app backup.
+- Storage lives under `storage\` next to `src\` (in an installed copy, inside
+  `%LOCALAPPDATA%\DeBloatTV\app\storage`). Set `DEBLOATTV_STORAGE_DIR` to put it elsewhere.
+
+---
+
+## Running manually
+
+From the project folder:
+
+```bash
+bun run start     # start once
+bun run dev       # start with --watch (reloads on source changes)
+```
+
+Open <http://127.0.0.1:4747>. The project has no npm dependencies, so `bun install` is optional.
+
+Other operating systems: run `bun run start` and open the URL; skip the `.bat` launcher and the
+deploy/uninstall actions, which are Windows-specific.
+
+---
+
+## Configuration
+
+| Setting | Default | How to change |
+| --- | --- | --- |
+| HTTP port | `4747` | `DEBLOATTV_PORT=5000 bun run start`, or `set DEBLOATTV_PORT=5000` before the `.bat` |
+| Bind address | `127.0.0.1` | Not configurable; the server is never exposed to the network |
+| Scanned subnet | First non-virtual IPv4 adapter, capped at `/24` | Enter a CIDR in the scan box, e.g. `192.168.1.0/24` or `10.0.0.0/22` (max 1024 hosts) |
+| ADB port | `5555` | Detected automatically per device (mDNS / `adb devices`); network devices not on 5555 appear once `adb` reports them |
+
+---
+
+## How discovery and connecting work
+
+1. **Subnet sweep** — the server probes TCP `5555` across the subnet (96 concurrent 800 ms probes,
+   never wider than `/24`, at most 1024 hosts).
+2. **mDNS** — `adb mdns services` is consulted for `_adb-tls-connect._tcp` and `_adb._tcp`
+   advertisements. Pairing services are ignored. A discovered port is probed before being listed,
+   and a port already open on `5555` wins because wireless-debugging ports change on every restart.
+3. **SSDP/DIAL** — a `M-SEARCH` for DIAL/MediaRenderer names Fire TV and Cast devices and pulls
+   their friendly name/model from the device description.
+4. **adb's own list** — devices from `adb devices -l` (including USB and networks outside the
+   scanned subnet) are merged and their state (`device`, `unauthorized`, `offline`) is shown.
+5. **Connecting** — `adb connect host:port` runs, followed by a `shell echo` so an unauthorized
+   device shows its "Allow USB debugging?" prompt. The app then polls `adb devices` for up to ~4 s.
+   - Batch connects run 4 at a time, up to 64 addresses per request.
+   - Failures are reported per device; one unreachable device never blocks the others.
+6. **Identify** — for authorized devices `adb shell getprop` fills in model, manufacturer, Android
+   version, Fire OS version, build and serial.
+
+### Preparing a device
+
+**Android 11 and newer (Wireless debugging)**
+
+1. Settings → About phone → tap *Build number* 7 times to unlock Developer options.
+2. Settings → System → Developer options → **Wireless debugging** → on.
+3. Keep the screen unlocked. On the first connection accept *Allow debugging?* on the device.
+   (If the device shows a pairing code dialog, pair once from another adb host; the app connects to
+   already-paired endpoints.)
+
+**Android 10 and older**
+
+1. Enable Developer options → **USB debugging**.
+2. Connect by USB and run `adb tcpip 5555` once, then unplug and scan the network.
+
+**Fire TV / Firestick**
+
+1. Settings → My Fire TV → About → highlight **Network** and press select 7 times.
+2. My Fire TV → Developer Options → **ADB Debugging** → on.
+3. Accept the *Allow USB debugging?* prompt on the TV with the remote when connecting.
+
+---
+
+## HTTP API
+
+All endpoints are local to `127.0.0.1` and return JSON with `cache-control: no-store`.
+
+### `GET /api/info`
+
+Platform, whether `adb` was found, its path/version, and the local networks.
+
+```json
+{
+  "platform": "win32",
+  "adb": { "found": true, "path": "C:\\...\\adb.exe", "version": "Android Debug Bridge version 1.0.41" },
+  "networks": [{ "iface": "Ethernet 3", "address": "192.168.1.9", "cidr": "192.168.1.0/24", "hostCount": 254 }]
+}
+```
+
+### `POST /api/scan`
+
+Starts a background scan. Body: `{ "subnet": "192.168.1.0/24" }` (optional; `192.168.1.0/24`,
+`192.168.1.0/255.255.255.0` and a bare `192.168.1.0` are accepted). Returns `202 { "id": "<uuid>" }`.
+
+### `GET /api/scan?id=<uuid>`
+
+Progress and result:
+
+```json
+{
+  "id": "…", "state": "running|done|error", "subnet": "192.168.1.0/24",
+  "probed": 120, "total": 253, "error": null,
+  "result": {
+    "subnet": "192.168.1.0/24", "totalHosts": 253, "durationMs": 6678, "arpEntries": 9,
+    "devices": [{
+      "host": "192.168.1.27", "port": 5555, "name": "AFTT", "kind": "firetv",
+      "adbOpen": true, "adbState": "device", "model": "AFTT",
+      "openPorts": [5555, 8009], "sources": ["adb-port", "adb-connected"],
+      "mac": "08:A6:BC:C4:77:05"
+    }],
+    "notes": []
+  }
+}
+```
+
+`kind` is `firetv`, `android` (an ADB endpoint that is not a Fire TV) or `other`.
+`sources` may contain `adb-port`, `mdns`, `adb-connected`, `ssdp` and `ssdp-amazon`.
+
+### `POST /api/connect`
+
+Body: `{ "hosts": ["192.168.1.27:5555", "192.168.1.50:4321"] }` — `host:port` is optional per
+entry (default `5555`). A single `{ "host": "…" }` is also accepted. Limit: 64 addresses.
+
+```json
+{
+  "ok": false,
+  "results": [
+    { "ok": true,  "serial": "192.168.1.27:5555", "host": "192.168.1.27", "port": 5555,
+      "state": "device", "message": "Connected to AFTT.", "model": "AFTT", "props": { "…": "…" } },
+    { "ok": false, "serial": "192.0.2.50:5555", "host": "192.0.2.50", "port": 5555,
+      "state": "unreachable", "message": "Could not reach ADB on 192.0.2.50:5555. …" }
+  ]
+}
+```
+
+`state` is `device`, `unauthorized`, `offline`, `unreachable` or `error`. Results are in request
+order, and `ok` is true only when every device connected.
+
+### `POST /api/disconnect`
+
+Body: `{ "hosts": ["192.168.1.27:5555", "R5CT1234ABC"] }`. Network addresses default to port
+`5555`; a serial without a port is passed to `adb disconnect` unchanged. Returns
+`{ "ok": bool, "results": [{ "serial": "…", "ok": bool, "output": "…" }] }`.
+
+### `POST /api/files/upload`
+
+`multipart/form-data` with `serial`, `remoteDir` (default `/sdcard/Download`), one or more `files`
+parts and an optional `relativePaths` part per file giving its path inside a picked folder
+(`Shows/S01E01.mp4`). Each file is pushed to `<remoteDir>/<relativePath>` (or `<remoteDir>/<name>`
+without one) and missing device sub-folders are created. Up to 500 files per request. Returns
+`202 { "id": "<job>", "job": { … } }`.
+
+### `POST /api/files/download`
+
+```json
+{ "serial": "192.168.1.27:5555", "remotePaths": ["/sdcard/Download", "/sdcard/DCIM/Camera"] }
+```
+
+`remotePaths` is an array of files and/or folders (up to 50); a single `"remotePath": "…"` string
+still works. Everything is pulled into `storage/downloads/<timestamp>/` — with more than one path,
+each gets its own `01-<name>` folder — and the job's `artifacts` list the saved files (`name`,
+`path`, `size`, `url`).
+
+### `POST /api/backup/device`
+
+`{ "serial": "…" }` → job that writes `storage/backups/device/device-<serial>-<timestamp>.ab`.
+Requires approval on the device.
+
+### `POST /api/backup/apps`
+
+```json
+{ "serial": "…", "packages": ["com.example.app"] }
+```
+
+`packages` may be omitted (or empty) to back up every third-party package. Returns a job with one
+artifact per pulled APK.
+
+### `GET /api/job?id=<uuid>`
+
+Progress for any background task:
+
+```json
+{
+  "id": "…", "kind": "upload|download|backup-device|backup-apps",
+  "serial": "192.168.1.27:5555", "title": "Upload 2 file(s) to /sdcard/Download",
+  "state": "running|done|error", "message": "Uploaded 2 file(s) to /sdcard/Download.",
+  "log": ["(1/2) pushing clip.mp4 (18.4 MB)"], "startedAt": 1795887213435,
+  "finishedAt": 1795887213669, "artifacts": [{ "name": "clip.mp4", "path": "…", "size": 1, "url": "…" }]
+}
+```
+
+### `GET /api/storage`
+
+`{ "root": "…", "files": [{ "name": "base.apk", "path": "backups/apps/…", "size": 14294054, "modified": 0, "url": "/api/storage/file?path=…" }] }`
+
+### `GET /api/storage/file?path=<relative>`
+
+Serves a stored file as an attachment. Only paths inside `backups/` and `downloads/` are accepted;
+traversal attempts return `404`.
+
+### `GET /api/status`
+
+Every connection known to `adb`:
+
+```json
+{
+  "devices": [{
+    "serial": "192.168.1.27:5555", "host": "192.168.1.27", "port": 5555,
+    "transportId": "4", "state": "device", "model": "AFTT",
+    "manufacturer": "Amazon", "androidVersion": "5.1.1", "props": { "…": "…" }
+  }],
+  "error": null
+}
+```
+
+---
+
+## Project structure
+
+```
+DeBloatTV/
+├─ DeBloatTV.bat          one-click launcher: menu and start/stop/deploy/uninstall/status
+├─ README.md
+├─ package.json           scripts only (start, dev); no dependencies
+├─ scripts/
+│  └─ debloattv.ps1       lifecycle implementation used by the .bat
+├─ src/
+│  ├─ adb.ts              adb discovery, invocation, devices/mDNS/getprop parsing
+│  ├─ scanner.ts          subnet sweep, SSDP/DIAL, mDNS merge, classification
+│  ├─ transfer.ts         uploads, downloads, backups, storage and job manager
+│  └─ server.ts           Bun HTTP server, scan jobs, connect/disconnect, status, transfer routes
+├─ public/
+│  ├─ index.html          page shell
+│  ├─ app.js              scanning, device list, sessions, connect and transfer UI
+│  └─ style.css
+└─ storage/               created on first download/backup
+   ├─ backups/            device .ab archives and pulled APKs
+   └─ downloads/          files pulled from devices
+```
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| `adb not found` chip | Install platform-tools and set `ADB_PATH` to the full `adb.exe` path, or add `platform-tools` to `PATH`; restart the server afterwards. |
+| `Bun is not installed` on start/deploy | Install Bun (`powershell -c "irm bun.sh/install.ps1 | iex"`) and open a new terminal so `bun --version` works. |
+| Start says the port is busy | Another instance (or app) owns `4747`. Run `DeBloatTV.bat stop`, or set `DEBLOATTV_PORT` to a free port and start again. |
+| `Something is still answering on port …` | The stop action refused to kill an untracked process. Find it with `netstat -ano \| findstr :4747` and stop it yourself. |
+| Device not found by the scan | Confirm ADB debugging is on, the device is on the same subnet/VLAN, and Wi-Fi client/AP isolation is off. Try entering the subnet manually (e.g. `192.168.1.0/24`). |
+| Device shows **Authorize on device** | Accept *Allow USB debugging?* on the device (tick *Always allow*), then press Connect again. |
+| Device shows **ADB closed** | ADB debugging is off, or ADB is bound to a different port on a different subnet. Enable debugging and rescan. |
+| `offline` state | Restart the device, then connect again. |
+| Wireless debugging port keeps changing | Expected. Rescan; mDNS discovery reports the current port. Use `adb tcpip 5555` for a stable port. |
+| Scan finds nothing on a corporate/guest network | Client isolation or a separate VLAN blocks mDNS and direct TCP. Use the same network, or connect via USB and `adb tcpip`. |
+| Props/version fields are empty | `adb shell getprop` failed — usually an unauthorized or offline session. Reconnect and accept the prompt. |
+| Desktop shortcut missing after deploy | Windows may hide new shortcuts briefly; re-run `DeBloatTV.bat deploy`. Enterprise policy may block shortcut creation. |
+| Uninstall entry still listed after uninstall | Refresh *Settings → Apps*. The entry is under `HKCU`; re-run `app\DeBloatTV.bat uninstall`. |
+| Want to inspect logs | `%LOCALAPPDATA%\DeBloatTV\logs\server.log` (the launcher appends on every start). |
+| Upload says the folder is invalid | Use an absolute path without shell characters, e.g. `/sdcard/Download`. Spaces are allowed. |
+| Device backup finishes with no data | `adb backup` was not approved on the device, or this Android/Fire OS build ignores it. Approve the prompt, or download `/sdcard` and use app backups instead. |
+| Downloaded files are missing | Look in `storage\downloads\` (or `DEBLOATTV_STORAGE_DIR`); the job log names the exact folder. |
+| App backup pulls nothing | The package name must exist on the device (`pm list packages`); system packages in `/system` may not be pullable. |
+
+---
+
+## Limitations
+
+- Auto-scan covers the **first** non-virtual IPv4 adapter only; other subnets must be typed in.
+- Subnet sweeps are capped at `/24` and 1024 hosts per scan.
+- IPv4 only; IPv6 device addresses are not parsed.
+- ADB pairing (code entry) is not implemented — the app connects to already-paired endpoints.
+- Device paths for upload/download must be absolute (spaces are fine, shell metacharacters are not).
+- Device backups use the deprecated `adb backup` format; on Android 12+ and some Fire OS builds it
+  produces nothing even after approval. App backups contain APKs, not private app data.
+- Upload requests are buffered by the server and capped at 512 MB (500 files per request); use
+  `adb push` directly for very large transfers. Folder picks send every file in the request.
+- Wireless-debugging ports are ephemeral; a stale device entry disappears after a rescan.
+- USB devices appear in the **ADB connections** panel with their properties, but they cannot be
+  disconnected with `adb disconnect` and are not part of the network scan.
+- The server binds loopback only by design; it is a single-user desktop tool, not a hosted service.
+- The Windows launcher and install actions are Windows-specific.

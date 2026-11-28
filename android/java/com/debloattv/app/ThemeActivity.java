@@ -1,0 +1,1084 @@
+package com.debloattv.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.graphics.Bitmap;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.CompoundButton;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+
+/**
+ * Everything the clean home looks like: background mode (flat colour, gradient, picture, rotating
+ * folder, online wallpapers), colours, wallpaper sources, weather interval and the home widgets.
+ *
+ * <p>Built for a remote: every control is focusable, swatches show focus and selection separately,
+ * and choosing a colour fills its hex field. Every change can be undone with Defaults or Reset.</p>
+ */
+public class ThemeActivity extends Activity {
+
+    private interface ColourTarget {
+        int get();
+
+        void set(int colour);
+
+        boolean isBackground();
+    }
+
+    private final List<View> backgroundDots = new ArrayList<View>();
+    private final List<View> accentDots = new ArrayList<View>();
+    private final List<View> gradientStartDots = new ArrayList<View>();
+    private final List<View> gradientEndDots = new ArrayList<View>();
+    private final List<TextView> intervalChips = new ArrayList<TextView>();
+    private final List<TextView> rotateIntervalChips = new ArrayList<TextView>();
+    private final List<TextView> modeChips = new ArrayList<TextView>();
+    private final List<TextView> categoryChips = new ArrayList<TextView>();
+    private final List<TextView> orderChips = new ArrayList<TextView>();
+
+    private Store store;
+    private int background = Theme.DEFAULT_BACKGROUND;
+    private int accent = Theme.DEFAULT_ACCENT;
+    private int gradientStart = Theme.DEFAULT_BACKGROUND;
+    private int gradientEnd = 0xFF1B2130;
+    private int weatherInterval = Store.DEFAULT_WEATHER_INTERVAL;
+    private int rotateMinutes = Store.DEFAULT_ROTATE_MINUTES;
+    private String rotateOrder = "sequence";
+    private String onlineCategory = WallpaperOnline.DEFAULT_CATEGORY;
+    private String mode = Store.MODE_COLOUR;
+
+    private EditText nameField;
+    private EditText backgroundHex;
+    private EditText accentHex;
+    private LinearLayout preview;
+    private TextView previewClock;
+    private TextView previewGreeting;
+    private TextView previewTag;
+    private TextView previewWeather;
+
+    private LinearLayout colourPanel;
+    private LinearLayout gradientPanel;
+    private LinearLayout picturePanel;
+    private LinearLayout rotatePanel;
+    private LinearLayout onlinePanel;
+
+    private TextView backgroundPicked;
+    private TextView accentPicked;
+    private TextView gradientPicked;
+    private TextView weatherStatus;
+    private TextView wallpaperStatus;
+    private TextView rotateStatus;
+    private TextView onlineStatus;
+    private LinearLayout suggestionsRow;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        store = new Store(this);
+        background = store.bgColor();
+        accent = store.accentColor();
+        gradientStart = store.gradientStart();
+        gradientEnd = store.gradientEnd();
+        weatherInterval = store.weatherIntervalMinutes();
+        rotateMinutes = store.rotateMinutes();
+        rotateOrder = store.rotateOrder();
+        onlineCategory = store.onlineCategory();
+        mode = store.wallpaperMode();
+
+        LinearLayout root = Ui.screen(this, "Home theme & weather",
+                "How the clean home looks and what it shows. Every control works with a TV remote, "
+                        + "and Save, Defaults or Reset home undoes anything here.");
+
+        buildPreview(root);
+        buildMode(root);
+        buildColour(root, "Accent colour", false);
+        buildGradient(root);
+        buildPicture(root);
+        buildRotation(root);
+        buildOnline(root);
+        buildName(root);
+        buildWeather(root);
+        buildWidgets(root);
+
+        LinearLayout actions = Ui.row(this, root);
+        Ui.button(this, actions, "Save", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                save();
+            }
+        });
+        Ui.button(this, actions, "Defaults", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                resetToDefaults(false);
+            }
+        });
+        Ui.button(this, actions, "Reset home", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmReset();
+            }
+        });
+
+        Ui.section(this, root, "How it is used");
+        Ui.text(this, root,
+                "A picture sits behind a scrim in your background colour so text stays readable. "
+                        + "Rotation changes the picture on the interval you pick while the home is on "
+                        + "screen. Online wallpapers come from Wallhaven (public, no account).",
+                Ui.MUTED, 12);
+
+        updateModeVisibility();
+    }
+
+    // ---------------------------------------------------------------- preview
+
+    private void buildPreview(LinearLayout root) {
+        Ui.section(this, root, "Preview");
+        preview = new LinearLayout(this);
+        preview.setOrientation(LinearLayout.VERTICAL);
+        preview.setPadding(Ui.dp(this, 22), Ui.dp(this, 16), Ui.dp(this, 22), Ui.dp(this, 16));
+
+        previewTag = new TextView(this);
+        previewTag.setText("YOUR APPS");
+        previewTag.setTextSize(10);
+        previewTag.setAllCaps(true);
+        preview.addView(previewTag);
+
+        previewClock = new TextView(this);
+        previewClock.setText("00:18");
+        previewClock.setTextSize(44);
+        preview.addView(previewClock);
+
+        previewGreeting = new TextView(this);
+        previewGreeting.setText("Good evening");
+        previewGreeting.setTextSize(13);
+        preview.addView(previewGreeting);
+
+        previewWeather = new TextView(this);
+        previewWeather.setText("25°  ·  Clear  ·  now");
+        previewWeather.setTextSize(12);
+        preview.addView(previewWeather);
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = Ui.dp(this, 4);
+        root.addView(preview, params);
+        updatePreview();
+    }
+
+    private void updatePreview() {
+        GradientDrawable shape;
+        if (Store.MODE_GRADIENT.equals(mode)) {
+            shape = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{gradientStart, gradientEnd});
+        } else {
+            shape = new GradientDrawable();
+            shape.setColor(background);
+        }
+        shape.setCornerRadius(Ui.dp(this, 10));
+        int textBase = Store.MODE_GRADIENT.equals(mode)
+                ? Theme.blend(gradientStart, gradientEnd) : background;
+        shape.setStroke(Ui.dp(this, 1), Theme.shade(textBase, Theme.isLight(textBase) ? 0.8f : 1.6f));
+        preview.setBackground(shape);
+
+        previewClock.setTextColor(Theme.primaryText(textBase));
+        previewGreeting.setTextColor(Theme.secondaryText(textBase));
+        previewWeather.setTextColor(Theme.secondaryText(textBase));
+        previewTag.setTextColor(accent);
+        previewTag.setText(Store.MODE_COLOUR.equals(mode) || Store.MODE_GRADIENT.equals(mode)
+                ? "YOUR APPS" : "WALLPAPER · " + mode);
+        refreshDots();
+    }
+
+    // ---------------------------------------------------------------- mode
+
+    private void buildMode(LinearLayout root) {
+        Ui.section(this, root, "Background");
+        LinearLayout row = Ui.row(this, root);
+        addMode(row, Store.MODE_COLOUR, "Colour only");
+        addMode(row, Store.MODE_GRADIENT, "Gradient");
+        addMode(row, Store.MODE_PICTURE, "One picture");
+        addMode(row, Store.MODE_ROTATE, "Rotating folder");
+        addMode(row, Store.MODE_ONLINE, "Online service");
+        styleModes();
+
+        colourPanel = new LinearLayout(this);
+        colourPanel.setOrientation(LinearLayout.VERTICAL);
+        root.addView(colourPanel);
+        buildColour(colourPanel, "Background colour", true);
+
+        gradientPanel = new LinearLayout(this);
+        gradientPanel.setOrientation(LinearLayout.VERTICAL);
+        root.addView(gradientPanel);
+
+        picturePanel = new LinearLayout(this);
+        picturePanel.setOrientation(LinearLayout.VERTICAL);
+        root.addView(picturePanel);
+
+        rotatePanel = new LinearLayout(this);
+        rotatePanel.setOrientation(LinearLayout.VERTICAL);
+        root.addView(rotatePanel);
+
+        onlinePanel = new LinearLayout(this);
+        onlinePanel.setOrientation(LinearLayout.VERTICAL);
+        root.addView(onlinePanel);
+    }
+
+    private void addMode(LinearLayout row, final String value, String label) {
+        TextView chip = Ui.chip(this, row, label, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mode = value;
+                styleModes();
+                updateModeVisibility();
+                updatePreview();
+                android.util.Log.i("DebloatTV", "theme: mode " + value);
+            }
+        });
+        chip.setTag(value);
+        chip.setContentDescription("Background: " + label);
+        modeChips.add(chip);
+    }
+
+    private void styleModes() {
+        for (TextView chip : modeChips) {
+            Ui.styleChip(chip, chip.getTag().equals(mode));
+        }
+    }
+
+    private void updateModeVisibility() {
+        colourPanel.setVisibility(Store.MODE_COLOUR.equals(mode) ? View.VISIBLE : View.GONE);
+        gradientPanel.setVisibility(Store.MODE_GRADIENT.equals(mode) ? View.VISIBLE : View.GONE);
+        picturePanel.setVisibility(Store.MODE_PICTURE.equals(mode) ? View.VISIBLE : View.GONE);
+        rotatePanel.setVisibility(Store.MODE_ROTATE.equals(mode) ? View.VISIBLE : View.GONE);
+        onlinePanel.setVisibility(Store.MODE_ONLINE.equals(mode) ? View.VISIBLE : View.GONE);
+    }
+
+    // ---------------------------------------------------------------- colours
+
+    private void buildColour(LinearLayout root, String title, boolean isBackground) {
+        Ui.section(this, root, title);
+        TextView picked = Ui.text(this, root, "", Ui.MUTED, 12);
+        if (isBackground) {
+            backgroundPicked = picked;
+        } else {
+            accentPicked = picked;
+        }
+        buildSwatches(root, isBackground ? Theme.BACKGROUND_PRESETS : Theme.ACCENT_PRESETS,
+                isBackground, isBackground ? backgroundDots : accentDots);
+
+        LinearLayout custom = Ui.row(this, root);
+        final EditText hex = new EditText(this);
+        hex.setSingleLine(true);
+        hex.setHint(isBackground ? "#0B0C10" : "#FF6A3D");
+        hex.setText(Theme.hex(isBackground ? background : accent));
+        hex.setTextSize(14);
+        hex.setContentDescription(isBackground ? "Background hex colour" : "Accent hex colour");
+        allowDpadEscape(hex);
+        LinearLayout.LayoutParams hexParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        custom.addView(hex, hexParams);
+        if (isBackground) {
+            backgroundHex = hex;
+        } else {
+            accentHex = hex;
+        }
+
+        Button apply = new Button(this);
+        apply.setText("Apply");
+        apply.setAllCaps(false);
+        apply.setTextColor(Ui.ACCENT);
+        apply.setBackgroundResource(R.drawable.row_bg);
+        apply.setPadding(Ui.dp(this, 16), Ui.dp(this, 6), Ui.dp(this, 16), Ui.dp(this, 6));
+        LinearLayout.LayoutParams applyParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        applyParams.leftMargin = Ui.dp(this, 8);
+        custom.addView(apply, applyParams);
+        apply.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int value = isBackground ? background : accent;
+                int parsed = Theme.parse(hex.getText().toString(), value);
+                if (isBackground) {
+                    background = parsed;
+                } else {
+                    accent = parsed;
+                }
+                showHex(isBackground, parsed);
+                updatePreview();
+                android.util.Log.i("DebloatTV", "theme: typed "
+                        + (isBackground ? "background " : "accent ") + Theme.hex(parsed));
+            }
+        });
+
+        showHex(isBackground, isBackground ? background : accent);
+        refreshDots();
+    }
+
+    /** Builds a focusable swatch row: browsing fills the hex field, OK selects the colour. */
+    private void buildSwatches(LinearLayout parent, String[] presets, final boolean isBackground,
+                               final List<View> target) {
+        LinearLayout dots = Ui.row(this, parent);
+        for (String preset : presets) {
+            final int colour = Theme.parse(preset, isBackground ? background : accent);
+            final View dot = new View(this);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 48), Ui.dp(this, 48));
+            params.rightMargin = Ui.dp(this, 10);
+            params.topMargin = Ui.dp(this, 8);
+            dot.setLayoutParams(params);
+            dot.setTag(colour);
+            dot.setContentDescription("Colour " + Theme.hex(colour));
+            dot.setFocusable(true);
+            dot.setFocusableInTouchMode(true);
+            dot.setClickable(true);
+            dot.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+                @Override
+                public void onFocusChange(View v, boolean hasFocus) {
+                    refreshDots();
+                    if (hasFocus) {
+                        showHex(isBackground, colour);
+                        android.util.Log.i("DebloatTV", "theme: browsing "
+                                + (isBackground ? "background " : "accent ") + Theme.hex(colour));
+                    }
+                }
+            });
+            dot.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (isBackground) {
+                        background = colour;
+                    } else {
+                        accent = colour;
+                    }
+                    showHex(isBackground, colour);
+                    updatePreview();
+                    android.util.Log.i("DebloatTV", "theme: picked "
+                            + (isBackground ? "background " : "accent ") + Theme.hex(colour));
+                }
+            });
+            dots.addView(dot);
+            target.add(dot);
+        }
+    }
+
+    private void showHex(boolean isBackground, int colour) {
+        EditText field = isBackground ? backgroundHex : accentHex;
+        if (field != null) {
+            field.setText(Theme.hex(colour));
+        }
+        TextView picked = isBackground ? backgroundPicked : accentPicked;
+        if (picked != null) {
+            picked.setText((isBackground ? "Background " : "Accent ") + Theme.hex(colour)
+                    + (Theme.isLight(colour) ? "  ·  light" : "  ·  dark"));
+        }
+    }
+
+    private void refreshDots() {
+        styleAll(backgroundDots, background);
+        styleAll(accentDots, accent);
+        styleAll(gradientStartDots, gradientStart);
+        styleAll(gradientEndDots, gradientEnd);
+    }
+
+    private void styleAll(List<View> dots, int selectedColour) {
+        for (View dot : dots) {
+            styleDot(dot, ((Integer) dot.getTag()).intValue(),
+                    ((Integer) dot.getTag()).intValue() == selectedColour, dot.hasFocus());
+        }
+    }
+
+    private void styleDot(View dot, int colour, boolean selected, boolean focused) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setShape(GradientDrawable.RECTANGLE);
+        shape.setColor(colour);
+        shape.setCornerRadius(Ui.dp(this, 24));
+        int width = Ui.dp(this, focused ? 4 : (selected ? 3 : 1));
+        int stroke = focused ? 0xFFFFFFFF
+                : (selected ? accent : (Theme.isLight(colour) ? 0x55000000 : 0x55FFFFFF));
+        shape.setStroke(width, stroke);
+        dot.setBackground(shape);
+    }
+
+    // ---------------------------------------------------------------- gradient
+
+    private void buildGradient(LinearLayout root) {
+        Ui.section(this, gradientPanel, "Gradient colours");
+        gradientPicked = Ui.text(this, gradientPanel, "", Ui.MUTED, 12);
+        Ui.text(this, gradientPanel, "From", Ui.MUTED, 11);
+        buildGradientSwatches(gradientPanel, Theme.BACKGROUND_PRESETS, true);
+        Ui.text(this, gradientPanel, "To", Ui.MUTED, 11);
+        buildGradientSwatches(gradientPanel, Theme.ACCENT_PRESETS, false);
+        updateGradientPicked();
+    }
+
+    private void buildGradientSwatches(LinearLayout parent, String[] presets, final boolean start) {
+        LinearLayout dots = Ui.row(this, parent);
+        for (String preset : presets) {
+            final int colour = Theme.parse(preset, start ? gradientStart : gradientEnd);
+            final View dot = new View(this);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 44), Ui.dp(this, 44));
+            params.rightMargin = Ui.dp(this, 8);
+            params.topMargin = Ui.dp(this, 6);
+            dot.setLayoutParams(params);
+            dot.setTag(colour);
+            dot.setContentDescription((start ? "Gradient start " : "Gradient end ") + Theme.hex(colour));
+            dot.setFocusable(true);
+            dot.setFocusableInTouchMode(true);
+            dot.setClickable(true);
+            dot.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+                @Override
+                public void onFocusChange(View v, boolean hasFocus) {
+                    refreshDots();
+                }
+            });
+            dot.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (start) {
+                        gradientStart = colour;
+                    } else {
+                        gradientEnd = colour;
+                    }
+                    updateGradientPicked();
+                    updatePreview();
+                }
+            });
+            dots.addView(dot);
+            (start ? gradientStartDots : gradientEndDots).add(dot);
+        }
+    }
+
+    private void updateGradientPicked() {
+        if (gradientPicked != null) {
+            gradientPicked.setText("From " + Theme.hex(gradientStart) + "  →  to "
+                    + Theme.hex(gradientEnd));
+        }
+    }
+
+    // ---------------------------------------------------------------- picture
+
+    private void buildPicture(LinearLayout root) {
+        Ui.section(this, picturePanel, "Picture");
+        wallpaperStatus = Ui.text(this, picturePanel, "", Ui.MUTED, 12);
+        updateWallpaperStatus();
+        LinearLayout row = Ui.row(this, picturePanel);
+        Ui.button(this, row, "Choose picture…", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                chooseWallpaper();
+            }
+        });
+        Ui.button(this, row, "Remove picture", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Wallpapers.clear(ThemeActivity.this);
+                store.setCurrentPicture("", 0);
+                updateWallpaperStatus();
+            }
+        });
+    }
+
+    private void updateWallpaperStatus() {
+        String path = store.wallpaperPath();
+        wallpaperStatus.setText(path.length() == 0
+                ? "No picture chosen yet: pick one from Pictures, Download or DCIM."
+                : "Picture: " + new File(path).getName()
+                + "  ·  shown behind a scrim in your background colour");
+    }
+
+    private void chooseWallpaper() {
+        final List<File> images = Wallpapers.scan(this);
+        if (images.isEmpty()) {
+            Toast.makeText(this, "No pictures found in Pictures, Download or DCIM",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] names = new String[images.size()];
+        for (int i = 0; i < images.size(); i++) {
+            names[i] = images.get(i).getName();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Pictures on this device")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String problem = Wallpapers.use(ThemeActivity.this, images.get(which));
+                        if (problem == null) {
+                            mode = Store.MODE_PICTURE;
+                            styleModes();
+                            updateModeVisibility();
+                            updatePreview();
+                            updateWallpaperStatus();
+                            Toast.makeText(ThemeActivity.this, "Wallpaper set", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(ThemeActivity.this, "Could not use it: " + problem,
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // ---------------------------------------------------------------- rotating folder
+
+    private void buildRotation(LinearLayout root) {
+        Ui.section(this, rotatePanel, "Rotating folder");
+        rotateStatus = Ui.text(this, rotatePanel, "", Ui.MUTED, 12);
+        updateRotateStatus();
+        LinearLayout row = Ui.row(this, rotatePanel);
+        Ui.button(this, row, "Choose folder…", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickFolder(android.os.Environment.getExternalStorageDirectory());
+            }
+        });
+
+        Ui.text(this, rotatePanel, "Order", Ui.MUTED, 11);
+        LinearLayout orderRow = Ui.row(this, rotatePanel);
+        addOrder(orderRow, "sequence", "In order");
+        addOrder(orderRow, "random", "Random");
+        styleOrders();
+
+        Ui.text(this, rotatePanel, "Change every", Ui.MUTED, 11);
+        LinearLayout intervals = Ui.row(this, rotatePanel);
+        for (final int minutes : Store.ROTATE_INTERVALS) {
+            TextView chip = Ui.chip(this, intervals, intervalLabel(minutes),
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            rotateMinutes = minutes;
+                            styleRotateIntervals();
+                            updateRotateStatus();
+                        }
+                    });
+            chip.setTag(minutes);
+            rotateIntervalChips.add(chip);
+        }
+        styleRotateIntervals();
+    }
+
+    private void addOrder(LinearLayout row, final String value, String label) {
+        TextView chip = Ui.chip(this, row, label, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                rotateOrder = value;
+                styleOrders();
+                updateRotateStatus();
+            }
+        });
+        chip.setTag(value);
+        chip.setContentDescription("Rotation order: " + label);
+        orderChips.add(chip);
+    }
+
+    private void styleOrders() {
+        for (TextView chip : orderChips) {
+            Ui.styleChip(chip, chip.getTag().equals(rotateOrder));
+        }
+    }
+
+    private void styleRotateIntervals() {
+        for (TextView chip : rotateIntervalChips) {
+            Ui.styleChip(chip, ((Integer) chip.getTag()).intValue() == rotateMinutes);
+        }
+    }
+
+    private void updateRotateStatus() {
+        String folder = store.rotateFolder();
+        int count = folder.length() == 0 ? 0 : Wallpapers.picturesIn(new File(folder)).size();
+        rotateStatus.setText(folder.length() == 0
+                ? "No folder chosen. Pick a folder with pictures; this option changes the home "
+                + "background on its own."
+                : count + " picture(s) in " + folder + " · " + rotateOrder
+                + " · every " + intervalLabel(rotateMinutes));
+    }
+
+    private void pickFolder(File dir) {
+        final List<File> folders = new ArrayList<File>();
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (child.isDirectory() && !child.getName().startsWith(".")) {
+                    folders.add(child);
+                }
+            }
+        }
+        Collections.sort(folders, new Comparator<File>() {
+            @Override
+            public int compare(File a, File b) {
+                return a.getName().compareToIgnoreCase(b.getName());
+            }
+        });
+
+        int pictures = Wallpapers.picturesIn(dir).size();
+        final String[] labels = new String[folders.size() + 2];
+        labels[0] = "Use this folder (" + pictures + " pictures)";
+        labels[1] = ".. up";
+        for (int i = 0; i < folders.size(); i++) {
+            labels[i + 2] = folders.get(i).getName() + "/";
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle(dir.getAbsolutePath())
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            if (Wallpapers.picturesIn(dir).isEmpty()) {
+                                Toast.makeText(ThemeActivity.this, "No pictures in this folder",
+                                        Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            store.setRotateFolder(dir.getAbsolutePath());
+                            mode = Store.MODE_ROTATE;
+                            styleModes();
+                            updateModeVisibility();
+                            updateRotateStatus();
+                            updatePreview();
+                            Toast.makeText(ThemeActivity.this,
+                                    "Folder set: " + dir.getAbsolutePath(), Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        if (which == 1) {
+                            File parent = dir.getParentFile();
+                            if (parent != null) {
+                                pickFolder(parent);
+                            }
+                            return;
+                        }
+                        pickFolder(folders.get(which - 2));
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // ---------------------------------------------------------------- online
+
+    private void buildOnline(LinearLayout root) {
+        Ui.section(this, onlinePanel, "Online wallpapers");
+        onlineStatus = Ui.text(this, onlinePanel, "", Ui.MUTED, 12);
+        LinearLayout categories = Ui.row(this, onlinePanel);
+        for (final String category : WallpaperOnline.CATEGORIES) {
+            TextView chip = Ui.chip(this, categories, category, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    onlineCategory = category;
+                    styleCategories();
+                    loadSuggestions();
+                }
+            });
+            chip.setTag(category);
+            chip.setContentDescription("Wallpaper category " + category);
+            categoryChips.add(chip);
+        }
+        styleCategories();
+
+        LinearLayout row = Ui.row(this, onlinePanel);
+        Ui.button(this, row, "Show suggestions", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                loadSuggestions();
+            }
+        });
+        Ui.button(this, row, "Use random from category", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                useRandomOnline();
+            }
+        });
+
+        suggestionsRow = new LinearLayout(this);
+        suggestionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        onlinePanel.addView(suggestionsRow);
+        updateOnlineStatus();
+        loadSuggestions();
+    }
+
+    private void styleCategories() {
+        for (TextView chip : categoryChips) {
+            Ui.styleChip(chip, chip.getTag().equals(onlineCategory));
+        }
+    }
+
+    private void updateOnlineStatus() {
+        onlineStatus.setText("Category: " + onlineCategory
+                + "  ·  suggestions come from Wallhaven (public API, no account)");
+    }
+
+    private void loadSuggestions() {
+        updateOnlineStatus();
+        if (suggestionsRow == null) {
+            return;
+        }
+        suggestionsRow.removeAllViews();
+        TextView loading = Ui.text(this, suggestionsRow, "loading…", Ui.MUTED, 12);
+        loading.setTag("loading");
+        WallpaperOnline.suggest(onlineCategory, new WallpaperOnline.Callback() {
+            @Override
+            public void onSuggestions(final List<WallpaperOnline.Suggestion> suggestions) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        renderSuggestions(suggestions);
+                    }
+                });
+            }
+
+            @Override
+            public void onError(final String message) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        suggestionsRow.removeAllViews();
+                        Ui.text(ThemeActivity.this, suggestionsRow, message, Ui.MUTED, 12);
+                    }
+                });
+            }
+        });
+    }
+
+    private void renderSuggestions(final List<WallpaperOnline.Suggestion> suggestions) {
+        suggestionsRow.removeAllViews();
+        for (final WallpaperOnline.Suggestion suggestion : suggestions) {
+            final ImageView thumb = new ImageView(this);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 176), Ui.dp(this, 99));
+            params.rightMargin = Ui.dp(this, 10);
+            params.topMargin = Ui.dp(this, 8);
+            thumb.setLayoutParams(params);
+            thumb.setBackgroundResource(R.drawable.row_bg);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setFocusable(true);
+            thumb.setFocusableInTouchMode(true);
+            thumb.setClickable(true);
+            thumb.setContentDescription(suggestion.category + " wallpaper " + suggestion.id);
+            thumb.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    useOnlinePicture(suggestion);
+                }
+            });
+            suggestionsRow.addView(thumb);
+            WallpaperOnline.thumbnail(this, suggestion.thumbnail, new WallpaperOnline.Thumb() {
+                @Override
+                public void onThumb(final Bitmap bitmap) {
+                    if (bitmap == null) {
+                        return;
+                    }
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            thumb.setImageBitmap(bitmap);
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    private void useOnlinePicture(final WallpaperOnline.Suggestion suggestion) {
+        Toast.makeText(this, "Downloading wallpaper…", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final File file = WallpaperOnline.download(ThemeActivity.this, suggestion);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (file == null) {
+                            Toast.makeText(ThemeActivity.this, "Download failed",
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        mode = Store.MODE_ONLINE;
+                        styleModes();
+                        updateModeVisibility();
+                        store.setOnlineCategory(suggestion.category);
+                        onlineCategory = suggestion.category;
+                        styleCategories();
+                        store.setCurrentPicture(file.getAbsolutePath(), System.currentTimeMillis());
+                        updatePreview();
+                        Toast.makeText(ThemeActivity.this,
+                                "Wallpaper set. Press Save to keep it.", Toast.LENGTH_LONG).show();
+                        android.util.Log.i("DebloatTV",
+                                "theme: online wallpaper " + suggestion.id + " -> " + file);
+                    }
+                });
+            }
+        }, "dtv-wallpaper-download").start();
+    }
+
+    private void useRandomOnline() {
+        WallpaperOnline.suggest(onlineCategory, new WallpaperOnline.Callback() {
+            @Override
+            public void onSuggestions(List<WallpaperOnline.Suggestion> suggestions) {
+                if (suggestions.isEmpty()) {
+                    return;
+                }
+                final WallpaperOnline.Suggestion suggestion = suggestions.get(0);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        useOnlinePicture(suggestion);
+                    }
+                });
+            }
+
+            @Override
+            public void onError(final String message) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        Toast.makeText(ThemeActivity.this, message, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- name
+
+    private void buildName(LinearLayout root) {
+        Ui.section(this, root, "Your name");
+        nameField = new EditText(this);
+        nameField.setHint("e.g. Alex");
+        nameField.setText(store.name());
+        nameField.setTextSize(15);
+        nameField.setSingleLine(true);
+        nameField.setContentDescription("Name shown in the greeting");
+        nameField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        allowDpadEscape(nameField);
+        root.addView(nameField);
+    }
+
+    // ---------------------------------------------------------------- weather
+
+    private void buildWeather(LinearLayout root) {
+        Ui.section(this, root, "Weather updates");
+        weatherStatus = Ui.text(this, root, "", Ui.MUTED, 12);
+        LinearLayout row = Ui.row(this, root);
+        for (final int minutes : Store.WEATHER_INTERVALS) {
+            final TextView chip = Ui.chip(this, row, intervalLabel(minutes),
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            weatherInterval = minutes;
+                            styleIntervals();
+                            updateWeatherStatus();
+                        }
+                    });
+            chip.setTag(minutes);
+            chip.setContentDescription("Weather every " + intervalLabel(minutes));
+            intervalChips.add(chip);
+        }
+        styleIntervals();
+        updateWeatherStatus();
+    }
+
+    private void styleIntervals() {
+        for (TextView chip : intervalChips) {
+            Ui.styleChip(chip, ((Integer) chip.getTag()).intValue() == weatherInterval);
+        }
+    }
+
+    private void updateWeatherStatus() {
+        String[] parts = store.weatherText().split("\t");
+        String last = "no reading yet";
+        if (parts.length >= 4) {
+            try {
+                long age = System.currentTimeMillis() - Long.parseLong(parts[3]);
+                long minutes = age / 60000L;
+                last = minutes < 1 ? "updated just now"
+                        : (minutes < 60 ? "updated " + minutes + " min ago"
+                        : "updated " + (minutes / 60) + " h ago");
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        weatherStatus.setText("Refreshes every " + intervalLabel(weatherInterval)
+                + " while the home is on screen · " + last + ". Press Save to keep it.");
+    }
+
+    private static String intervalLabel(int minutes) {
+        if (minutes < 60) {
+            return minutes + " min";
+        }
+        return (minutes / 60) + (minutes == 60 ? " hour" : " hours");
+    }
+
+    // ---------------------------------------------------------------- widgets
+
+    private void buildWidgets(LinearLayout root) {
+        Ui.section(this, root, "Home widgets");
+        Ui.text(this, root, "Choose what the clean home shows. Changes apply immediately.",
+                Ui.MUTED, 12);
+        addWidget(root, "Clock and date", store.showClock(),
+                new Toggle() {
+                    @Override
+                    public void set(boolean on) {
+                        store.setShowClock(on);
+                    }
+                });
+        addWidget(root, "Weather", store.showWeather(), new Toggle() {
+            @Override
+            public void set(boolean on) {
+                store.setShowWeather(on);
+            }
+        });
+        addWidget(root, "IP address", store.showIp(), new Toggle() {
+            @Override
+            public void set(boolean on) {
+                store.setShowIp(on);
+            }
+        });
+        addWidget(root, "Memory usage", store.showMemory(), new Toggle() {
+            @Override
+            public void set(boolean on) {
+                store.setShowMemory(on);
+            }
+        });
+        addWidget(root, "Storage usage", store.showStorage(), new Toggle() {
+            @Override
+            public void set(boolean on) {
+                store.setShowStorage(on);
+            }
+        });
+        addWidget(root, "CPU usage", store.showCpu(), new Toggle() {
+            @Override
+            public void set(boolean on) {
+                store.setShowCpu(on);
+            }
+        });
+        addWidget(root, "Network traffic", store.showNetwork(), new Toggle() {
+            @Override
+            public void set(boolean on) {
+                store.setShowNetwork(on);
+            }
+        });
+        addWidget(root, "Bandwidth now", store.showBandwidth(), new Toggle() {
+            @Override
+            public void set(boolean on) {
+                store.setShowBandwidth(on);
+            }
+        });
+        android.util.Log.i("DebloatTV", "theme: widgets refreshed");
+    }
+
+    private interface Toggle {
+        void set(boolean on);
+    }
+
+    private void addWidget(LinearLayout root, String label, boolean checked, final Toggle toggle) {
+        CheckBox box = Ui.check(this, root, label, null, checked);
+        box.setContentDescription(label);
+        box.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton button, boolean isChecked) {
+                toggle.set(isChecked);
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- actions
+
+    private void save() {
+        background = Theme.parse(backgroundHex.getText().toString(), background);
+        accent = Theme.parse(accentHex.getText().toString(), accent);
+        store.setName(nameField.getText().toString().trim());
+        store.setBgColor(background);
+        store.setAccentColor(accent);
+        store.setGradientStart(gradientStart);
+        store.setGradientEnd(gradientEnd);
+        store.setWeatherIntervalMinutes(weatherInterval);
+        store.setRotateMinutes(rotateMinutes);
+        store.setRotateOrder(rotateOrder);
+        store.setOnlineCategory(onlineCategory);
+        store.setWallpaperMode(mode);
+        android.util.Log.i("DebloatTV", "theme: saved mode=" + mode
+                + " background=" + Theme.hex(background) + " accent=" + Theme.hex(accent)
+                + " gradient=" + Theme.hex(gradientStart) + "->" + Theme.hex(gradientEnd)
+                + " weather every " + weatherInterval + " min"
+                + " rotate every " + rotateMinutes + " min " + rotateOrder
+                + " online " + onlineCategory);
+        Toast.makeText(this, "Home theme saved", Toast.LENGTH_SHORT).show();
+        finish();
+    }
+
+    private void resetToDefaults(boolean announce) {
+        background = Theme.DEFAULT_BACKGROUND;
+        accent = Theme.DEFAULT_ACCENT;
+        gradientStart = Theme.DEFAULT_BACKGROUND;
+        gradientEnd = 0xFF1B2130;
+        mode = Store.MODE_COLOUR;
+        showHex(true, background);
+        showHex(false, accent);
+        updateGradientPicked();
+        styleModes();
+        updateModeVisibility();
+        updatePreview();
+        if (announce) {
+            Toast.makeText(this, "Defaults restored. Press Save to apply.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void confirmReset() {
+        new AlertDialog.Builder(this)
+                .setTitle("Reset the home screen?")
+                .setMessage("This undoes every home change: colours, gradient, wallpaper, rotation "
+                        + "folder, widget choices and the name. Packages and animations are not touched.")
+                .setPositiveButton("Reset", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        store.resetHome();
+                        Wallpapers.clear(ThemeActivity.this);
+                        android.util.Log.i("DebloatTV", "theme: home reset to defaults");
+                        finish();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /**
+     * A focused EditText swallows D-pad up/down on this platform, which would trap a remote in the
+     * field. Hand those two keys back to the focus search instead.
+     */
+    private void allowDpadEscape(final EditText field) {
+        field.setOnKeyListener(new View.OnKeyListener() {
+            @Override
+            public boolean onKey(View v, int keyCode, android.view.KeyEvent event) {
+                if (event.getAction() != android.view.KeyEvent.ACTION_DOWN) {
+                    return false;
+                }
+                if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                    View next = v.focusSearch(View.FOCUS_DOWN);
+                    return next != null && next.requestFocus();
+                }
+                if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) {
+                    View previous = v.focusSearch(View.FOCUS_UP);
+                    return previous != null && previous.requestFocus();
+                }
+                return false;
+            }
+        });
+    }
+}

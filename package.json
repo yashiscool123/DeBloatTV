@@ -1,0 +1,11 @@
+{
+  "name": "debloattv",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Find Fire TV devices on your network and connect to them over ADB",
+  "scripts": {
+    "start": "bun run src/server.ts",
+    "dev": "bun run --watch src/server.ts"
+  }
+}

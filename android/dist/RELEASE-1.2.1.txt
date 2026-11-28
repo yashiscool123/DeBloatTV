@@ -1,0 +1,38 @@
+DebloatTV 1.2.1 (versionCode 6)
+Built: 2026-11-29
+
+Package : com.debloattv.app
+Min SDK : 21 (Android 5.0)  Target SDK: 34
+ABIs    : universal (no native code)
+Size    : 257.2 KB
+SHA-256 : c0f2dbff84a0911037f8692d779dfc30ba7ab8b32c65968aa365766dd266566c
+
+Modules
+  - Capability gating: the app detects what the firmware can do (Fire OS 5: no package control,
+    no Home takeover) and disables those controls with an explanation instead of attempting them.
+    Android TV / Google TV keep every feature.
+  - Home theme: background colour, accent colour, wallpaper and name, with automatic light/dark
+    text contrast and a live preview.
+  - Clean home: full-screen wallpaper, your name, a large clock and date, current weather from the
+    public IP, a row of your installed apps and quick actions. Registers for CATEGORY_HOME: Android TV
+    and Google TV offer it as the system Home; Fire OS 5 ignores third-party Home apps entirely.
+  - Diagnostics: telemetry sinkhole state, shell access, real DNS answers for the telemetry domains,
+    storage, memory and which catalog packages are installed.
+  - Debloat & telemetry: DNS sinkhole on every firmware (rootless); package control only where the
+    firmware permits it, advertised per device instead of failing at the end of a run.
+  - Speedup & storage: log buffers, background apps, animations, cache/fstrim attempts, bulk storage.
+  - Restore: re-enable recorded packages and animation scales.
+
+Verified on the connected device (Fire TV Stick AFTT, Fire OS 5.2.9.5, Android 5.1.1, SDK 22)
+  - Release APK installs over the previous build with the same key.
+  - dumpsys package reports versionCode=6, versionName=1.2.1.
+  - MainActivity is the focused window after install and shows the Fire OS capability summary:
+    package control unavailable, Home replacement unavailable, telemetry blocking available.
+  - Earlier in this cycle: Debloat banner with greyed checkboxes, Theme editor with live preview,
+    light theme applied and reset, clean home with live weather (25 deg, Clear, Pune).
+
+Not verified
+  - Android TV / Google TV behaviour (no such device connected): capability gate is code-level only.
+  - Choosing a wallpaper from storage: no pictures were confirmed on the stick.
+
+Nothing is ever uninstalled; every action is re-runnable.
