@@ -173,8 +173,10 @@ Modules
     directions.
   - Launcher: an Amazon-style left rail (Home / Apps / Tools, clock, weather, sinkhole state) and an
     Apple-TV-style hero banner that follows focus through your apps, with the app shelf, an app grid
-    and the tools one press away. Registers for CATEGORY_HOME: Android TV and Google TV offer it as
-    the system Home; Fire OS 5 ignores third-party Home apps entirely.
+    and the tools one press away. One tile per app is moved between the shelf and the grid, and each
+    icon, label and banner tint is read once per app. Opens itself after every restart unless the
+    checkbox on the landing screen is turned off. Registers for CATEGORY_HOME: Android TV and Google
+    TV offer it as the system Home; Fire OS 5 ignores third-party Home apps entirely.
   - Diagnostics: telemetry sinkhole state, shell access, real DNS answers for the telemetry domains,
     storage, memory and which catalog packages are installed.
   - Debloat & telemetry: package disabling via root/self-ADB (verified with pm list packages -d),

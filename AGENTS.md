@@ -264,8 +264,10 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
 - The receiver also listens for `QUICKBOOT_POWERON`, `SCREEN_ON` and `USER_PRESENT`, and only opens
   the clean home while `SystemClock.elapsedRealtime() < 4 min`, so ordinary wake-ups are not
   hijacked. An 8 s alarm retries in case the launcher draws over the activity.
-- The boot home is opt-in (`Store.startHomeOnBoot()`, default false, checkbox on the landing
-  screen). It does not give the app the Home key: pressing Home still shows Amazon's launcher.
+- The boot home is on by default since 1.9.1 (`Store.startHomeOnBoot()`, checkbox on the landing
+  screen turns it off; the stored `boot_home` wins once `boot_home_on_by_default` exists, which is
+  written on the first read so an old stored `false` from the opt-in era is migrated once). It does
+  not give the app the Home key: pressing Home still shows Amazon's launcher.
 - Verifying a boot feature means `adb reboot`, waiting for `sys.boot_completed`, then reading
   `dumpsys activity activities` and `logcat -s DebloatTV`; a screenshot alone cannot tell whether
   the launcher or the app is in front.
@@ -495,3 +497,24 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
 - The same focus/remote caveat as section 21 applies to verifying this screen: the owner may be
   using the TV while you inject keys, and `uiautomator dump` can then describe a different activity
   than `mResumedActivity` reports. Read `mResumedActivity` in the same command as the dump.
+
+## 29. One tile per app and the default boot home (1.9.1)
+
+- `HomeActivity.loadApps()` used to call `tile(info)` twice, once for the shelf and once for the grid,
+  so every app had two views and two decoded icons on an 895 MB stick. There is now one list of
+  `tiles`, and `placeTiles(grid)` moves those same views into `appsRow` or into `appsGrid` rows of
+  six. Moving views keeps their identity; do not "simplify" it back into two build loops.
+- Icons, labels and hero tints are cached per package (`iconCache`, `labelCache`, `tintCache`), so a
+  focus move repaints the banner without touching `PackageManager` again. The 24x24 average is still
+  computed once per app, and the caches are cleared in `loadApps()` because a package may have been
+  updated.
+- `Store.startHomeOnBoot()` now defaults to **true** and writes `boot_home_on_by_default` on first
+  read. That marker is the migration: installs from the opt-in era stored `false` as the old default,
+  so it is flipped once, after which the landing-screen checkbox ("Open DeBloatTV after every
+  restart") is the only owner. Turning it off must still survive reboots.
+- `focusSomething()` now sends focus to the first Tools button when the Tools section is showing.
+  Landing on the Home rail with the Tools page painted made the first OK press look dead; the rail
+  is only the fallback when nothing else can take focus.
+- `BootReceiver` schedules two home retries (8 s, 40 s) because Amazon's launcher can be drawn again
+  after the first attempt; both stay inside the 4-minute boot window. The request codes are 11/12 so
+  they cannot collide with the VPN retries.

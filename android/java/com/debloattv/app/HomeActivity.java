@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -86,6 +88,15 @@ public class HomeActivity extends Activity {
     private TextView hint;
 
     private final List<TextView> navItems = new ArrayList<TextView>();
+    private final List<View> toolButtons = new ArrayList<View>();
+    /** One view per app. The shelf and the grid move these, they are never built twice. */
+    private final List<View> tiles = new ArrayList<View>();
+    /** Icons, labels and hero tints are read once per package, not once per focus move. */
+    private final Map<String, Drawable> iconCache = new HashMap<String, Drawable>();
+    private final Map<String, Integer> tintCache = new HashMap<String, Integer>();
+    private final Map<String, String> labelCache = new HashMap<String, String>();
+    private boolean tilesPlaced;
+    private boolean tilesInGrid;
     private int section = SECTION_HOME;
     private View firstTile;
     private int appCount;
@@ -167,14 +178,14 @@ public class HomeActivity extends Activity {
         if (isFinishing()) {
             return;
         }
-        if (section == SECTION_HOME && firstTile != null && firstTile.requestFocus()) {
+        if (section != SECTION_TOOLS && firstTile != null && firstTile.requestFocus()) {
             return;
         }
-        if (section == SECTION_APPS && appsGrid.getChildCount() > 0) {
-            ViewGroup row = (ViewGroup) appsGrid.getChildAt(0);
-            if (row.getChildCount() > 0 && row.getChildAt(0).requestFocus()) {
-                return;
-            }
+        // The visible section must own the focus: leaving it on the Home rail while Tools is painted
+        // makes the first OK press look like it did nothing.
+        if (section == SECTION_TOOLS && !toolButtons.isEmpty()
+                && toolButtons.get(0).requestFocus()) {
+            return;
         }
         for (TextView item : navItems) {
             if (item.requestFocus()) {
@@ -773,20 +784,59 @@ public class HomeActivity extends Activity {
         if (heroTitle == null || info == null) {
             return;
         }
-        String label = String.valueOf(info.loadLabel(pm));
-        try {
-            heroIcon.setImageDrawable(info.loadIcon(pm));
-        } catch (Throwable ignored) {
-        }
-        heroTitle.setText(label);
+        heroTitle.setText(label(info));
         heroSub.setText(info.activityInfo.packageName);
         heroTag.setText("Press OK to open");
-        int colour = accent;
+        heroIcon.setImageDrawable(icon(info));
+        paintHero(tint(info));
+    }
+
+    /** The app's icon, loaded from the package manager once per package. */
+    private Drawable icon(ResolveInfo info) {
+        String pkg = info.activityInfo.packageName;
+        Drawable cached = iconCache.get(pkg);
+        if (cached != null) {
+            return cached;
+        }
+        Drawable loaded = null;
         try {
-            colour = dominantColour(info.loadIcon(pm));
+            loaded = info.loadIcon(pm);
         } catch (Throwable ignored) {
         }
-        paintHero(colour);
+        if (loaded != null) {
+            iconCache.put(pkg, loaded);
+        }
+        return loaded;
+    }
+
+    private String label(ResolveInfo info) {
+        String pkg = info.activityInfo.packageName;
+        String cached = labelCache.get(pkg);
+        if (cached != null) {
+            return cached;
+        }
+        String loaded = String.valueOf(info.loadLabel(pm));
+        labelCache.put(pkg, loaded);
+        return loaded;
+    }
+
+    /** The banner tint, averaged once per app instead of on every focus move. */
+    private int tint(ResolveInfo info) {
+        String pkg = info.activityInfo.packageName;
+        Integer cached = tintCache.get(pkg);
+        if (cached != null) {
+            return cached;
+        }
+        int colour = accent;
+        Drawable drawable = icon(info);
+        if (drawable != null) {
+            try {
+                colour = dominantColour(drawable);
+            } catch (Throwable ignored) {
+            }
+        }
+        tintCache.put(pkg, colour);
+        return colour;
     }
 
     /** A rough average of the icon's visible pixels, used only as the banner's tint. */
@@ -822,6 +872,7 @@ public class HomeActivity extends Activity {
     }
 
     private void buildTools(LinearLayout parent) {
+        toolButtons.clear();
         Ui.text(this, parent, "The same controls as the DebloatTV app, one press away.",
                 secondaryText, 12);
         LinearLayout row1 = new LinearLayout(this);
@@ -880,6 +931,7 @@ public class HomeActivity extends Activity {
 
     private void action(LinearLayout parent, String label, View.OnClickListener listener) {
         TextView button = new TextView(this);
+        toolButtons.add(button);
         button.setText(label);
         button.setTextSize(13);
         button.setTextColor(accent);
@@ -908,16 +960,44 @@ public class HomeActivity extends Activity {
         for (int i = 0; i < navItems.size(); i++) {
             navItems.get(i).setSelected(i == value);
         }
+        placeTiles(value == SECTION_APPS);
         if (value == SECTION_TOOLS) {
             showDefaultHero();
-        } else if (value == SECTION_APPS && appsGrid.getChildCount() > 0) {
-            ViewGroup row = (ViewGroup) appsGrid.getChildAt(0);
-            if (row.getChildCount() > 0) {
-                row.getChildAt(0).requestFocus();
-            }
-        } else if (value == SECTION_HOME && firstTile != null) {
+        } else if (firstTile != null) {
             firstTile.requestFocus();
         }
+    }
+
+    /**
+     * Puts the one set of app tiles into the shelf or into the 6-per-row grid.
+     *
+     * <p>Building a second tile per app doubled both the view count and the icon decoding on an
+     * 895 MB stick. Moving the existing views is cheap and keeps focusable identity stable.</p>
+     */
+    private void placeTiles(boolean grid) {
+        if (tilesPlaced && tilesInGrid == grid) {
+            return;
+        }
+        appsRow.removeAllViews();
+        appsGrid.removeAllViews();
+        if (grid) {
+            LinearLayout row = null;
+            for (int i = 0; i < tiles.size(); i++) {
+                if (i % GRID_COLUMNS == 0) {
+                    row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+                    appsGrid.addView(row);
+                }
+                row.addView(tiles.get(i));
+            }
+        } else {
+            for (View tile : tiles) {
+                appsRow.addView(tile);
+            }
+        }
+        tilesInGrid = grid;
+        tilesPlaced = true;
     }
 
     // ---------------------------------------------------------------- clock + name
@@ -1106,35 +1186,22 @@ public class HomeActivity extends Activity {
             }
         });
 
-        appsRow.removeAllViews();
-        appsGrid.removeAllViews();
+        tiles.clear();
+        iconCache.clear();
+        tintCache.clear();
+        labelCache.clear();
         firstTile = null;
         int shown = 0;
-        LinearLayout gridRow = null;
         for (ResolveInfo info : apps) {
             if (shown >= MAX_APPS) {
                 break;
             }
-            View tile = tile(info);
-            if (tile == null) {
-                continue;
-            }
-            appsRow.addView(tile);
-            if (firstTile == null) {
-                firstTile = tile;
-            }
-            if (shown % GRID_COLUMNS == 0) {
-                gridRow = new LinearLayout(this);
-                gridRow.setOrientation(LinearLayout.HORIZONTAL);
-                gridRow.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
-                appsGrid.addView(gridRow);
-            }
-            View gridTile = tile(info);
-            if (gridTile != null) {
-                gridRow.addView(gridTile);
-            }
+            tiles.add(tile(info));
             shown++;
         }
+        firstTile = tiles.isEmpty() ? null : tiles.get(0);
+        tilesPlaced = false;
+        placeTiles(section == SECTION_APPS);
 
         appCount = shown;
         if (shown == 0) {
@@ -1159,6 +1226,7 @@ public class HomeActivity extends Activity {
 
     private View tile(final ResolveInfo info) {
         final String pkg = info.activityInfo.packageName;
+        final String name = label(info);
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1173,15 +1241,12 @@ public class HomeActivity extends Activity {
         params.rightMargin = Ui.dp(this, 8);
         tile.setLayoutParams(params);
 
-        ImageView icon = new ImageView(this);
-        try {
-            icon.setImageDrawable(info.loadIcon(pm));
-        } catch (Throwable ignored) {
-        }
-        tile.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
+        ImageView iconView = new ImageView(this);
+        iconView.setImageDrawable(icon(info));
+        tile.addView(iconView, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
 
         TextView label = new TextView(this);
-        label.setText(String.valueOf(info.loadLabel(pm)));
+        label.setText(name);
         label.setTextColor(TILE_LABEL);
         label.setTextSize(10);
         label.setGravity(Gravity.CENTER);
@@ -1192,7 +1257,7 @@ public class HomeActivity extends Activity {
         labelParams.topMargin = Ui.dp(this, 6);
         tile.addView(label, labelParams);
 
-        tile.setContentDescription("Open " + String.valueOf(info.loadLabel(pm)));
+        tile.setContentDescription("Open " + name);
         tile.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override
             public void onFocusChange(View v, boolean hasFocus) {

@@ -23,7 +23,8 @@ public class BootReceiver extends BroadcastReceiver {
     public static final String ACTION_BOOT_HOME = "com.debloattv.app.BOOT_HOME";
     public static final String ACTION_BOOT_VPN = "com.debloattv.app.BOOT_VPN";
     private static final String TAG = "DebloatTV";
-    private static final long RETRY_DELAY_MS = 8000L;
+    /** Retries after the boot broadcasts: Amazon's launcher can draw over us once more before idle. */
+    private static final long[] HOME_RETRY_DELAYS_MS = {8000L, 40000L};
     /** Only act while the TV is still booting: 4 minutes of uptime. */
     private static final long BOOT_WINDOW_MS = 4 * 60 * 1000L;
 
@@ -126,10 +127,12 @@ public class BootReceiver extends BroadcastReceiver {
         if (alarms == null) {
             return;
         }
-        Intent retry = new Intent(context, BootReceiver.class).setAction(ACTION_BOOT_HOME);
-        PendingIntent pending = PendingIntent.getBroadcast(context, 1, retry,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        alarms.set(AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + RETRY_DELAY_MS, pending);
+        for (int i = 0; i < HOME_RETRY_DELAYS_MS.length; i++) {
+            Intent retry = new Intent(context, BootReceiver.class).setAction(ACTION_BOOT_HOME);
+            PendingIntent pending = PendingIntent.getBroadcast(context, 11 + i, retry,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            alarms.set(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + HOME_RETRY_DELAYS_MS[i], pending);
+        }
     }
 }

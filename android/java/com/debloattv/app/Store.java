@@ -28,6 +28,7 @@ public final class Store {
     private static final String KEY_BG = "home_background";
     private static final String KEY_ACCENT = "home_accent";
     private static final String KEY_BOOT_HOME = "boot_home";
+    private static final String KEY_BOOT_HOME_DEFAULT = "boot_home_on_by_default";
     private static final String KEY_WEATHER_INTERVAL = "weather_interval_minutes";
     private static final String KEY_WALLPAPER_MODE = "wallpaper_mode";
     private static final String KEY_BLOCK_IN_APP_ADS = "block_in_app_ads";
@@ -109,9 +110,22 @@ public final class Store {
         prefs.edit().putString(KEY_WALLPAPER, path == null ? "" : path).apply();
     }
 
-    /** Off by default: the clean home opens itself once after boot only when the user opts in. */
+    /**
+     * On by default since 1.9.1: the clean home is the app's own launcher, so a restart lands on it.
+     *
+     * <p>Installs that predate the change have no {@code boot_home_on_by_default} marker, and their
+     * stored {@code false} was the old default rather than a choice, so it is flipped once. After
+     * that the marker exists and the checkbox in the app menu is the only thing that decides.</p>
+     */
     public boolean startHomeOnBoot() {
-        return prefs.getBoolean(KEY_BOOT_HOME, false);
+        if (!prefs.getBoolean(KEY_BOOT_HOME_DEFAULT, false)) {
+            prefs.edit()
+                    .putBoolean(KEY_BOOT_HOME, true)
+                    .putBoolean(KEY_BOOT_HOME_DEFAULT, true)
+                    .apply();
+            return true;
+        }
+        return prefs.getBoolean(KEY_BOOT_HOME, true);
     }
 
     public void setStartHomeOnBoot(boolean enabled) {

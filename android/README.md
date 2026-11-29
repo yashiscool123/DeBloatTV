@@ -78,8 +78,8 @@ reached from inside the app. All are landscape.
   disabling. A failing line says what to fix instead of leaving the module to fail later.
 - Blocking status: active / set to start after reboot / off, blocked-lookup counter, and whether
   in-app ad blocking is on.
-- **Start the clean home after boot** (off by default) and buttons for *Open clean home*,
-  *Theme & weather*, *Diagnostics*.
+- **Open DeBloatTV after every restart** (on by default, and the only switch that turns it off)
+  plus buttons for *Open clean home*, *Theme & weather*, *Diagnostics*.
 - **Access** — explains that the app uses root or its own adb connection to `127.0.0.1:5555`;
   **Reconnect** drops the cached session and probes again, **Show log** reveals the raw connection
   log.
@@ -185,7 +185,11 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
   apps, sorted for D-pad traversal.
 - On Android TV / Google TV it can be chosen as the system Home (priority 1000 `HOME` intent
   filter). Fire OS ignores third-party Home apps on every version; there the screen is opened from
-  the app, from its tile, or automatically after boot when the option is on.
+  the app, from its tile, or automatically after every restart unless the checkbox on the landing
+  screen is turned off.
+- Apps are built **once**: the same tiles are moved between the Home shelf and the Apps grid, and
+  each icon, label and hero tint is read from the package manager once per app, not once per focus
+  move.
 
 ### ThemeActivity — Theme & weather
 
@@ -299,7 +303,8 @@ prints it on Diagnostics.
 - `blocking_enabled` (user intent) and `block_in_app_ads`;
 - home: name, wallpaper path, `wallpaper_mode`, gradient start/end, rotate folder/order/minutes,
   online category, current rotation picture and timestamp;
-- `home_background`, `home_accent`, `boot_home`, `weather_interval_minutes`, widget toggles;
+- `home_background`, `home_accent`, `boot_home` (+ `boot_home_on_by_default`, the one-time
+  migration marker), `weather_interval_minutes`, widget toggles;
 - animation backups (`anim_*`) taken before animations are disabled.
 
 **Shared storage**
@@ -534,6 +539,8 @@ device, Android version and the readings, which is what a bug report needs.
 
 | Version | versionCode | Summary |
 | --- | --- | --- |
+| 1.9.2 | 25 | Landing on the Tools section now focuses the first tool control instead of the Home rail item |
+| 1.9.1 | 24 | One tile per app (moved between shelf and grid) with icons, labels and hero tints cached; DeBloatTV opens after every restart by default, switchable off from the app menu |
 | 1.9.0 | 23 | The home screen becomes a launcher — Amazon-style left rail plus an Apple-TV-style hero that follows focus — and gradients take up to five colours with per-stop percentages and eight directions |
 | 1.8.0 | 22 | Diagnostics names the apps this firmware cannot run (newer-Android builds, wrong-ABI native code) and checks shared storage with a real write/remove |
 | 1.7.0 | 21 | Per-tracker ticks that work without package control: a stored domain allow-list the DNS sinkhole honours |

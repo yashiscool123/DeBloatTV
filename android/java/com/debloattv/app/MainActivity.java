@@ -58,9 +58,10 @@ public class MainActivity extends Activity {
                         + "your IP location. " + Capabilities.homeMessage(),
                 Ui.MUTED, 12);
 
-        CheckBox bootHome = Ui.check(this, root, "Start the clean home after boot",
-                "Off by default. Opens this screen when the TV finishes booting; the Home key still "
-                        + "returns to Amazon's launcher.", store.startHomeOnBoot());
+        CheckBox bootHome = Ui.check(this, root, "Open DeBloatTV after every restart",
+                "On by default. Turn this off to leave the TV on Amazon's launcher after a restart; "
+                        + "the Home key still returns to Amazon's launcher either way.",
+                store.startHomeOnBoot());
         bootHome.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton button, boolean checked) {
