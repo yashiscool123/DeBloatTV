@@ -389,3 +389,28 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
 - Verify packaging without a device: `unzip -l android/dist/DebloatTV-<v>-universal.apk | grep
   assets/wallpapers` and `cmp` each extracted entry against the source picture. A 16 MB APK is
   expected once the 9 sample pictures are inside.
+
+## 25. Suggested bloatware and the RAM reading (1.6.0)
+
+- `Suggestions.java` holds the prebuilt list (24 entries: Fire TV preloads, dead Google TV services,
+  preinstalled streaming apps) with name, note and a risk tag (`SAFE` / `CAUTION`). It is a suggestion
+  list, not an action list.
+- **Only installed packages are offered.** `Suggestions.installed(context)` checks every entry with
+  `PackageManager`, so a name that does not exist on a given firmware can never appear as tickable;
+  this is also why an imprecise entry is harmless rather than dangerous. `Catalog.isProtected()`
+  entries are dropped even if they match.
+- The app still never uninstalls. `SuggestionsActivity` disables (through `Shell`, verified with
+  `pm list packages -d`, recorded via `Store.markApplied`) and prints the manual
+  `adb shell pm uninstall --user 0 <pkg>` command for a permanent removal. Do not add an uninstall
+  button here.
+- Do not add launcher, Appstore, Play services, OTA or live-TV packages to the suggestion list, and
+  do not invent package names: an entry must be one you can name exactly, and it must carry a plain
+  description of what breaks without it.
+- Memory is read, not estimated: `Meminfo.read()` parses `/proc/meminfo` and `Meminfo.parse()` reads
+  the `Total PSS by process` ranking out of `dumpsys meminfo`, with the per-pid `TOTAL` rows as a
+  fallback. `Meminfo` must stay free of Android imports so it can be compiled and run on a desktop
+  JVM: `javac -d out Meminfo.java Check.java` in a temp folder, with real dumpsys text from both
+  formats. That is the only blocking logic-free class besides `Blocklist` that is worth testing
+  off-device.
+- A caveat for the UI: a high PSS is a measurement, not a verdict. Say so in any text
+  that shows it, or users will disable their launcher.

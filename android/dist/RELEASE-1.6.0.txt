@@ -1,0 +1,59 @@
+﻿DebloatTV 1.6.0 (versionCode 20)
+Built: 2026-11-29 09:36:14
+
+Package : com.debloattv.app
+Min SDK : 21 (Android 5.0)  Target SDK: 34
+ABIs    : universal (no native code)
+Size    : 16250.1 KB
+SHA-256 : 7347eb39c61c5de10e9d0f0a3027426a61e498f9aad3618197e6fd3b12243543
+
+Modules
+  - Capability gating: the app detects what the firmware can do (Fire OS 5: no package control,
+    no Home takeover) and disables those controls with an explanation instead of attempting them.
+    Android TV / Google TV keep every feature.
+  - Home theme: background colour, accent colour, wallpaper and name, with automatic light/dark
+    text contrast.
+  - Clean home: full-screen wallpaper, your name, a large clock and date, current weather from the
+    public IP, a row of your installed apps and quick actions. Registers for CATEGORY_HOME: Android TV
+    and Google TV offer it as the system Home; Fire OS 5 ignores third-party Home apps entirely.
+  - Diagnostics: telemetry sinkhole state, shell access, real DNS answers for the telemetry domains,
+    storage, memory and which catalog packages are installed.
+  - Debloat & telemetry: package disabling via root/self-ADB (verified with pm list packages -d),
+    plus a rootless DNS sinkhole that blocks telemetry and ad domains for every app.
+  - Speedup & storage: clear log buffers, stop background apps, disable/restore animations,
+    trim caches / filesystem where permitted, scan and bulk-delete installers, backups,
+    app caches and downloads.
+  - Restore: re-enable everything this app disabled and restore animation scales.
+
+Runs on Fire TV (Fire OS 5+), Android TV and Google TV.
+Nothing is ever uninstalled; every action is re-runnable.
+
+New in 1.6.0 - suggested bloatware and a memory reading
+  - New screen "Bloat & memory", reachable from the landing page. It carries a built-in list of 24
+    packages that TV boxes and Fire TV sticks commonly ship: 8 Fire TV preloads, 4 Android TV /
+    Google TV dead services and 12 preinstalled streaming apps. Each entry says what the app is, why
+    it is considered bloat, and whether removing it is safe or only safe when unused.
+  - The list is filtered to the device: an entry appears as tickable only when its exact package is
+    installed, so a name that does not exist on this firmware can never be offered. Packages the
+    app protects (launcher, Appstore, Play services, OTA, live TV) are excluded outright.
+  - "Disable selected" runs pm disable-user / pm disable through the existing shell, verifies the
+    result with pm list packages -d, records every confirmed package in Store so Restore brings it
+    back, and writes a report to /sdcard/DebloatTV/. It is disabled on Fire OS 5, where the firmware
+    refuses package-state changes.
+  - "Show every known entry" lists the whole list with an "not installed" marker, so you can see
+    what the app knows about before deciding.
+  - The app still never uninstalls anything. The screen shows the exact command for a permanent
+    removal, to be run from a computer: adb shell pm uninstall --user 0 <package>.
+  - Memory: the same screen reads /proc/meminfo for total/available/used and runs dumpsys meminfo
+    to show the 10 largest processes by PSS, with app labels, refreshed on open and on demand.
+    Systems without a shell still get the system-wide figures and a line saying per-app totals need
+    one.
+
+Verified
+  - 1.6.0 (20) builds, signs and verifies; 16,250 KB, same as before plus ~8 KB of code.
+  - Meminfo parsing was exercised on a desktop JVM against dumpsys text in both formats (the
+    "Total PSS by process" ranking and the per-pid TOTAL fallback): 15 assertions, ALL PASS,
+    including comma-stripping, tie ordering, de-duplication, the row cap and malformed input.
+  - Not verified in this release: the screen on the TV and any real dumpsys output from it, because
+    the stick's adbd is still offline. Package names are only ever offered when they are installed,
+    so an entry that does not match this firmware stays inert.

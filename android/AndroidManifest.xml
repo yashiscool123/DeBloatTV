@@ -79,5 +79,6 @@
         <activity android:name="com.debloattv.app.DebloatActivity" android:exported="false" />
         <activity android:name="com.debloattv.app.SpeedupActivity" android:exported="false" />
         <activity android:name="com.debloattv.app.RestoreActivity" android:exported="false" />
+        <activity android:name="com.debloattv.app.SuggestionsActivity" android:exported="false" />
     </application>
 </manifest>

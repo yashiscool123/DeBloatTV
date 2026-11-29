@@ -46,6 +46,7 @@ Three independent modules, all of them re-runnable and all of them reversible:
 | **Debloat & telemetry** | Disables a catalogue of Amazon/Google/OEM background packages; **blocks telemetry and in-app ads at the DNS level without root** | shell access for package changes (root or adb); the DNS sinkhole needs only Android's VPN consent |
 | **Speedup & storage** | Stops background apps, trims caches and the filesystem, disables UI animations (with a backup for restore), clears log buffers | shell access |
 | **Restore** | Re-enables every package this app disabled, turns animations back on, and undoes home/theme changes per area | shell access |
+| **Bloat & memory** | Suggests the preloaded apps this device actually carries (with what each one is and whether removing it is safe) and shows the processes using the most RAM right now | none to list; shell to disable |
 
 Plus a **clean home screen** (your own launcher without sponsored rows), a **theme & wallpaper**
 screen (colour, gradient, still picture, rotating folder of pictures, or online wallpapers), and a
@@ -124,6 +125,31 @@ not repeatedly open sockets; pressing **Run** forces a fresh probe.
 - **Home screen appearance**: *Reset home appearance*, *Reset widgets* and *Clear wallpaper*, so the
   theme can be undone in the area that caused the problem.
 - The screen states plainly that nothing was ever uninstalled — so a restore is always possible.
+
+### SuggestionsActivity — Bloat & memory
+
+Answers "what should I remove?" without guessing:
+
+- **Suggested bloatware on this device** — a built-in list of 24 packages that TV boxes and Fire TV
+  sticks commonly ship: 8 Fire TV preloads (GameCircle, Amazon Music, Photos, Kindle, Silk, the
+  send-to-device proxy, the launcher animation, the screensaver), 4 dead or pointless Google TV apps
+  (Play Movies, Play Music, Newsstand, Play Games) and 12 preinstalled streaming apps. Each row says
+  what the app is, why it is bloat, and tags the risk as *safe* or *only if unused*.
+- The list is filtered against `PackageManager`: only the exact packages installed here can be
+  ticked. An entry whose name does not exist on this firmware simply never appears as an action, so
+  a stale suggestion cannot mislead. `Catalog.isProtected()` packages (launcher, Appstore, Play
+  services, OTA, live TV) are excluded outright.
+- **Disable selected** uses the same `pm disable-user` / `pm disable` path as the Debloat screen,
+  confirms the result with `pm list packages -d`, records what was disabled for Restore, and writes a
+  report. It is disabled on Fire OS 5, where package control is refused by the firmware.
+- **Show every known entry** reveals the full list, marking what is not installed.
+- **Removing one for good** is documented in place — `adb shell pm uninstall --user 0 <package>` from
+  a computer — because the app itself never uninstalls anything.
+- **Memory right now** — `Meminfo.read()` gives total/available/used from `/proc/meminfo`, and the
+  screen runs `dumpsys meminfo` through the shell to rank the ten largest processes by PSS with app
+  labels (`Meminfo.parse`). Without a shell the system-wide figures still show and the screen says
+  per-app totals need one. The list is a reading, not a verdict: the launcher and the app you are
+  using are supposed to be in it.
 
 ### DiagnosticsActivity — Diagnostics
 
@@ -271,7 +297,7 @@ wallpapers live under the app's files/cache directories and disappear when the a
 
 ## 7. Source map
 
-Everything is in `android/java/com/debloattv/app/` (26 files, ~7,300 lines), no layout XML — the
+Everything is in `android/java/com/debloattv/app/` (29 files, ~8,100 lines), no layout XML — the
 views are code.
 
 | File | Role |
@@ -283,6 +309,9 @@ views are code.
 | `SpeedupActivity.java` | Performance, storage and animation actions |
 | `RestoreActivity.java` | Undo per package and per area |
 | `DiagnosticsActivity.java` | Read-only readings and report writing |
+| `SuggestionsActivity.java` | Bloat & memory: suggested packages, disable action, RAM ranking |
+| `Suggestions.java` | The built-in bloat list, installed filtering, label/memory formatting |
+| `Meminfo.java` | Android-free `/proc/meminfo` numbers and `dumpsys meminfo` parsing (JVM-testable) |
 | `TelemetryVpn.java` | DNS-only `VpnService`, watchdog, reload |
 | `BootReceiver.java` | Boot/screen-on restarts with retry and back-off |
 | `Blocklist.java` | Telemetry and ad domain sets, suffix matching |
@@ -483,6 +512,7 @@ device, Android version and the readings, which is what a bug report needs.
 
 | Version | versionCode | Summary |
 | --- | --- | --- |
+| 1.6.0 | 20 | *Bloat & memory* screen: 24 suggestions filtered to installed packages, reversible disable, RAM ranking from `dumpsys meminfo` |
 | 1.5.0 | 19 | Sample wallpapers bundled into the APK; copy to `Pictures/DebloatTV`; *Use device Pictures folder* |
 | 1.4.1 | 18 | Blocklist split into 36 telemetry + 84 ad domains; *Block ads inside apps* with live reload |
 | 1.4.0 | 17 | Wallpaper modes (colour/gradient/picture/rotate/online), home widgets, 200-app grid, prerequisites screen, undo buttons |

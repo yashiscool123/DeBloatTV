@@ -114,12 +114,24 @@ public class MainActivity extends Activity {
             }
         });
 
+        Ui.text(this, root,
+                "Not sure what to remove? Bloat & memory lists the packages TV boxes and Fire TV "
+                        + "sticks usually carry, filtered to what this device actually has, and what "
+                        + "is using RAM right now.",
+                Ui.MUTED, 12);
+
         Ui.section(this, root, "Modules");
         LinearLayout row1 = Ui.row(this, root);
         Ui.button(this, row1, "Debloat & telemetry", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 startActivity(new Intent(MainActivity.this, DebloatActivity.class));
+            }
+        });
+        Ui.button(this, row1, "Bloat & memory", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, SuggestionsActivity.class));
             }
         });
         Ui.button(this, row1, "Speedup & storage", new View.OnClickListener() {
