@@ -127,6 +127,8 @@ android/
     BootReceiver           restarts the blocker after boot
     Adb / Shell / Keys     self-ADB client, root-first shell, RSA key in prefs
     Catalog                package lists + protected-package guard
+    ThemeProfile          exportable look: settings + optional wallpaper bytes, text/zip form
+    Profiles              .dtvtheme export/import, built-in Current theme and Milky Glass
     Store / Ui / Cleanup / Access
   res/                     values, drawable selectors, generated icons and banner
   art/icon-source.png      source artwork for the icon pipeline
@@ -555,3 +557,34 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
   the second row was clipped by the hint line at 1080p; the D-pad now scrolls it.
 - Shared screens use the glass `row_bg.xml`/`chip_bg.xml` (translucent gradient + hairline edge), so
   checkboxes, buttons and chips match the launcher instead of staying flat cards.
+
+## 31. Theme profiles and the re-fitted home (1.11.0)
+
+- A theme profile is the whole home look, not just a colour: theme background, accent, wallpaper
+  mode, gradient stops/angle, glass finish, picture still if one is set, and the six widget
+  toggles. `ThemeProfile` is Android-free (capture/apply against `Store`, `toText`/`fromText`,
+  `slug`, and a `Wallpaper` byte holder); `Profiles` owns the Android side.
+- Package format is a ZIP named `.dtvtheme` holding `profile.txt` (`key=value`, one per line) plus an
+  optional `wallpaper.jpg`. ZIP rather than a custom container because `java.util.zip` is already in
+  the framework and a package can be inspected or hand-edited on a PC.
+- Stored in `/sdcard/DebloatTV/themes`. There is **no document picker on Fire OS 5** (the storage
+  access framework has no provider), so import lists the packages in that folder and export writes
+  there; a file pushed with `adb push` is importable without any permission dance. Profiles the user
+  saves also live in `SharedPreferences` (`theme_profiles`, one text block per profile), so a saved
+  profile survives the package file being deleted.
+- Two profiles exist from the first open of the Theme screen: **Current theme**, seeded from the live
+  store (`Profiles.seedCurrent`), and **Milky Glass**, built in (`Profiles.milky`): black solid
+  wallpaper, `#F5F6FA` accent, light mode, `glass=milk`.
+- Glass finish is now a stored setting (`auto` / `smoke` / `milk`), written by the Theme screen and
+  read by `HomeActivity.applyTheme()`. `milk` is `0xD9FCFCFF` over the page with dark text, which is
+  what makes white panels readable on a black wallpaper; `auto` keeps the old rule (smoked glass on a
+  dark surface, white frost on a light one). Never hard-code a panel colour in an Activity.
+- Applying a profile writes every setting through `Store` and returns to the launcher; it does not
+  copy the wallpaper into app storage when the profile has no picture bytes, so applying the captured
+  "Current theme" leaves the current picture alone instead of clearing it.
+- Built-in profiles (and **Current theme**) cannot be deleted; a saved or imported profile can.
+- Home layout at 1080p (540 dp tall): hero 190 dp with a 112 dp icon, stat cards three per line so
+  six wrap to two rows, shelf 134 dp, tiles 112x118 dp with **two-line** labels. One-line labels at
+  108 dp cut "Amazon Game Center" to "Amazon Game...", and six 108 dp tiles at six per row pushed the
+  hint line off screen. The app grid is five per row for the same reason. Verify any tile/label change
+  on the TV, not in a layout preview.

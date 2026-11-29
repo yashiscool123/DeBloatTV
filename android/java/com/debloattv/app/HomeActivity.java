@@ -50,7 +50,10 @@ public class HomeActivity extends Activity {
 
     private static final String SELF = "com.debloattv.app";
     private static final int MAX_APPS = 200;
-    private static final int GRID_COLUMNS = 6;
+    /** Five tiles of 112 dp still fit the content column at 1080p, six did not. */
+    private static final int GRID_COLUMNS = 5;
+    /** At most three stat cards per line, so six of them wrap instead of running off screen. */
+    private static final int STATS_PER_LINE = 3;
     /** App icons are drawn once into this square, instead of keeping each APK's full-size icon. */
     private static final int ICON_PX = 96;
 
@@ -80,6 +83,8 @@ public class HomeActivity extends Activity {
     private TextView heroTag;
     private TextView shelfLabel;
     private LinearLayout statsRow;
+    private LinearLayout statsLine;
+    private int statsInLine;
 
     private LinearLayout homeBody;
     private ScrollView appsScroller;
@@ -121,6 +126,7 @@ public class HomeActivity extends Activity {
     /** Text over a glass panel, which is a slightly lighter/darker surface than the page. */
     private int onGlass = 0xFFF5F6FA;
     private Drawable glass;
+    private String glassStyle = ThemeProfile.GLASS_AUTO;
     private View railView;
     private int heroTint = Theme.DEFAULT_ACCENT;
 
@@ -259,17 +265,19 @@ public class HomeActivity extends Activity {
      */
     private void applyTheme() {
         root.setBackgroundColor(background);
+        glassStyle = store.glassStyle();
         surface = computeSurface();
         primaryText = Theme.textOn(surface);
         secondaryText = Theme.mutedOn(surface);
         accentText = Theme.ensureContrast(accent, surface, 4.5);
-        onGlass = Glass.onGlass(surface);
-        accentGlass = Theme.ensureContrast(accent, Theme.composite(surface, Glass.tint(surface)), 4.5);
-        glass = Glass.panel(accentText, surface, Ui.dp(this, 16), getResources());
+        onGlass = Glass.onGlass(surface, glassStyle);
+        accentGlass = Theme.ensureContrast(accent,
+                Theme.composite(surface, Glass.tint(surface, glassStyle)), 4.5);
+        glass = Glass.panel(accentText, surface, Ui.dp(this, 16), getResources(), glassStyle);
         applyBackground();
 
         if (railView != null) {
-            railView.setBackground(Glass.rail(surface));
+            railView.setBackground(Glass.rail(surface, glassStyle));
         }
         brand().setTextColor(accentText);
         for (TextView item : navItems) {
@@ -446,6 +454,8 @@ public class HomeActivity extends Activity {
         statsSignature = signature;
         statsRow.removeAllViews();
         statsRow.setVisibility(View.GONE);
+        statsLine = null;
+        statsInLine = 0;
         boolean any = false;
         if (store.showIp()) {
             addStat("IP address", Stats.ipAddress());
@@ -487,6 +497,7 @@ public class HomeActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.rightMargin = Ui.dp(this, 8);
+        params.bottomMargin = Ui.dp(this, 6);
         card.setLayoutParams(params);
 
         TextView name = new TextView(this);
@@ -502,7 +513,14 @@ public class HomeActivity extends Activity {
         reading.setTextColor(primaryText);
         reading.setTag(label);
         card.addView(reading);
-        statsRow.addView(card);
+        if (statsLine == null || statsInLine >= STATS_PER_LINE) {
+            statsLine = new LinearLayout(this);
+            statsLine.setOrientation(LinearLayout.HORIZONTAL);
+            statsRow.addView(statsLine);
+            statsInLine = 0;
+        }
+        statsLine.addView(card);
+        statsInLine++;
     }
 
     /** Updates the readings in place so the 3 s tick never rebuilds the layout. */
@@ -510,25 +528,32 @@ public class HomeActivity extends Activity {
         if (statsRow == null) {
             return;
         }
-        for (int i = 0; i < statsRow.getChildCount(); i++) {
-            View card = statsRow.getChildAt(i);
-            if (!(card instanceof LinearLayout) || ((LinearLayout) card).getChildCount() < 2) {
+        for (int line = 0; line < statsRow.getChildCount(); line++) {
+            View row = statsRow.getChildAt(line);
+            if (!(row instanceof LinearLayout)) {
                 continue;
             }
-            TextView value = (TextView) ((LinearLayout) card).getChildAt(1);
-            Object tag = value.getTag();
-            if ("IP address".equals(tag)) {
-                value.setText(Stats.ipAddress());
-            } else if ("Memory".equals(tag)) {
-                value.setText(Stats.memory(this));
-            } else if ("Storage".equals(tag)) {
-                value.setText(Stats.storage());
-            } else if ("CPU".equals(tag)) {
-                value.setText(Stats.cpuPercent() + "%");
-            } else if ("Traffic since boot".equals(tag)) {
-                value.setText(Stats.networkTotals());
-            } else if ("Bandwidth".equals(tag)) {
-                value.setText(Stats.bandwidth());
+            LinearLayout cards = (LinearLayout) row;
+            for (int i = 0; i < cards.getChildCount(); i++) {
+                View card = cards.getChildAt(i);
+                if (!(card instanceof LinearLayout) || ((LinearLayout) card).getChildCount() < 2) {
+                    continue;
+                }
+                TextView value = (TextView) ((LinearLayout) card).getChildAt(1);
+                Object tag = value.getTag();
+                if ("IP address".equals(tag)) {
+                    value.setText(Stats.ipAddress());
+                } else if ("Memory".equals(tag)) {
+                    value.setText(Stats.memory(this));
+                } else if ("Storage".equals(tag)) {
+                    value.setText(Stats.storage());
+                } else if ("CPU".equals(tag)) {
+                    value.setText(Stats.cpuPercent() + "%");
+                } else if ("Traffic since boot".equals(tag)) {
+                    value.setText(Stats.networkTotals());
+                } else if ("Bandwidth".equals(tag)) {
+                    value.setText(Stats.bandwidth());
+                }
             }
         }
     }
@@ -538,19 +563,26 @@ public class HomeActivity extends Activity {
         if (statsRow == null) {
             return;
         }
-        for (int i = 0; i < statsRow.getChildCount(); i++) {
-            View card = statsRow.getChildAt(i);
-            if (!(card instanceof LinearLayout)) {
+        for (int line = 0; line < statsRow.getChildCount(); line++) {
+            View row = statsRow.getChildAt(line);
+            if (!(row instanceof LinearLayout)) {
                 continue;
             }
-            LinearLayout group = (LinearLayout) card;
-            if (group.getChildCount() > 0 && group.getChildAt(0) instanceof TextView) {
-                ((TextView) group.getChildAt(0)).setTextColor(accentGlass);
+            LinearLayout cards = (LinearLayout) row;
+            for (int i = 0; i < cards.getChildCount(); i++) {
+                View card = cards.getChildAt(i);
+                if (!(card instanceof LinearLayout)) {
+                    continue;
+                }
+                LinearLayout group = (LinearLayout) card;
+                if (group.getChildCount() > 0 && group.getChildAt(0) instanceof TextView) {
+                    ((TextView) group.getChildAt(0)).setTextColor(accentGlass);
+                }
+                if (group.getChildCount() > 1 && group.getChildAt(1) instanceof TextView) {
+                    ((TextView) group.getChildAt(1)).setTextColor(primaryText);
+                }
+                applyGlass(card);
             }
-            if (group.getChildCount() > 1 && group.getChildAt(1) instanceof TextView) {
-                ((TextView) group.getChildAt(1)).setTextColor(primaryText);
-            }
-            applyGlass(card);
         }
     }
 
@@ -792,16 +824,16 @@ public class HomeActivity extends Activity {
     private View contentArea() {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(Ui.dp(this, 8), Ui.dp(this, 30), Ui.dp(this, 48), Ui.dp(this, 24));
+        content.setPadding(Ui.dp(this, 8), Ui.dp(this, 20), Ui.dp(this, 40), Ui.dp(this, 14));
 
         content.addView(heroBanner());
 
         statsRow = new LinearLayout(this);
-        statsRow.setOrientation(LinearLayout.HORIZONTAL);
+        statsRow.setOrientation(LinearLayout.VERTICAL);
         statsRow.setVisibility(View.GONE);
         LinearLayout.LayoutParams statsParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        statsParams.topMargin = Ui.dp(this, 10);
+        statsParams.topMargin = Ui.dp(this, 8);
         content.addView(statsRow, statsParams);
 
         LinearLayout head = new LinearLayout(this);
@@ -809,7 +841,7 @@ public class HomeActivity extends Activity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams headParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        headParams.topMargin = Ui.dp(this, 18);
+        headParams.topMargin = Ui.dp(this, 12);
         content.addView(head, headParams);
 
         shelfLabel = new TextView(this);
@@ -839,8 +871,8 @@ public class HomeActivity extends Activity {
         shelfScroller.setHorizontalScrollBarEnabled(false);
         shelfScroller.setClipToPadding(false);
         LinearLayout.LayoutParams shelfParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 128));
-        shelfParams.topMargin = Ui.dp(this, 10);
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 134));
+        shelfParams.topMargin = Ui.dp(this, 8);
         homeBody.addView(shelfScroller, shelfParams);
 
         appsRow = new LinearLayout(this);
@@ -874,7 +906,9 @@ public class HomeActivity extends Activity {
         hint.setText(Capabilities.homeMessage());
         hint.setTextColor(secondaryText);
         hint.setTextSize(11);
-        hint.setPadding(0, Ui.dp(this, 12), 0, 0);
+        hint.setMaxLines(2);
+        hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        hint.setPadding(0, Ui.dp(this, 8), 0, 0);
         content.addView(hint);
 
         return content;
@@ -883,10 +917,11 @@ public class HomeActivity extends Activity {
     /** The Apple TV part: a wide banner that follows whatever tile currently has focus. */
     private View heroBanner() {
         hero = new FrameLayout(this);
+        // 190 dp leaves the shelf and the hint line room at 1080p without scrolling the home.
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 248));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 190));
         hero.setLayoutParams(params);
-        hero.setPadding(Ui.dp(this, 28), Ui.dp(this, 24), Ui.dp(this, 28), Ui.dp(this, 24));
+        hero.setPadding(Ui.dp(this, 26), Ui.dp(this, 20), Ui.dp(this, 26), Ui.dp(this, 20));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -896,8 +931,8 @@ public class HomeActivity extends Activity {
 
         heroIcon = new ImageView(this);
         heroIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        row.addView(heroIcon, new LinearLayout.LayoutParams(Ui.dp(this, 132),
-                Ui.dp(this, 132)));
+        row.addView(heroIcon, new LinearLayout.LayoutParams(Ui.dp(this, 112),
+                Ui.dp(this, 112)));
 
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
@@ -907,19 +942,25 @@ public class HomeActivity extends Activity {
 
         heroTitle = new TextView(this);
         heroTitle.setTextColor(primaryText);
-        heroTitle.setTextSize(34);
+        heroTitle.setTextSize(30);
+        heroTitle.setMaxLines(2);
+        heroTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         heroTitle.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         words.addView(heroTitle);
 
         heroSub = new TextView(this);
         heroSub.setTextColor(secondaryText);
         heroSub.setTextSize(13);
+        heroSub.setMaxLines(1);
+        heroSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
         heroSub.setPadding(0, Ui.dp(this, 4), 0, 0);
         words.addView(heroSub);
 
         heroTag = new TextView(this);
         heroTag.setTextColor(accentText);
         heroTag.setTextSize(11);
+        heroTag.setMaxLines(1);
+        heroTag.setEllipsize(android.text.TextUtils.TruncateAt.END);
         heroTag.setAllCaps(true);
         heroTag.setLetterSpacing(0.12f);
         heroTag.setPadding(0, Ui.dp(this, 12), 0, 0);
@@ -1452,7 +1493,7 @@ public class HomeActivity extends Activity {
         tile.setPadding(Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 8));
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                Ui.dp(this, 108), Ui.dp(this, 104));
+                Ui.dp(this, 112), Ui.dp(this, 118));
         params.rightMargin = Ui.dp(this, 8);
         tile.setLayoutParams(params);
 
@@ -1465,10 +1506,12 @@ public class HomeActivity extends Activity {
         label.setTextColor(onGlass);
         label.setTextSize(10);
         label.setGravity(Gravity.CENTER);
-        label.setMaxLines(1);
+        // Two lines: "Amazon Game Center" used to be cut to "Amazon Game..." on one.
+        label.setMaxLines(2);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        label.setLineSpacing(0f, 0.95f);
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
-                Ui.dp(this, 92), ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         labelParams.topMargin = Ui.dp(this, 6);
         tile.addView(label, labelParams);
 

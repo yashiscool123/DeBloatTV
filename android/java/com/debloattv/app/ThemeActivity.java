@@ -51,6 +51,12 @@ public class ThemeActivity extends Activity {
     private final List<TextView> modeChips = new ArrayList<TextView>();
     private final List<TextView> categoryChips = new ArrayList<TextView>();
     private final List<TextView> orderChips = new ArrayList<TextView>();
+    private final List<TextView> glassChips = new ArrayList<TextView>();
+    private final List<ThemeProfile> profiles = new ArrayList<ThemeProfile>();
+    private LinearLayout profilesBox;
+    private TextView profileStatus;
+    private ThemeProfile selectedProfile;
+    private String glassStyle = ThemeProfile.GLASS_AUTO;
 
     private Store store;
     private int background = Theme.DEFAULT_BACKGROUND;
@@ -106,6 +112,9 @@ public class ThemeActivity extends Activity {
         rotateOrder = store.rotateOrder();
         onlineCategory = store.onlineCategory();
         mode = store.wallpaperMode();
+        glassStyle = store.glassStyle();
+        // The current look becomes an exportable profile the first time this screen is opened.
+        Profiles.seedCurrent(store);
 
         LinearLayout root = Ui.screen(this, "Home theme & weather",
                 "How the clean home looks and what it shows. Every control works with a TV remote, "
@@ -113,6 +122,7 @@ public class ThemeActivity extends Activity {
 
         buildPreview(root);
         buildMode(root);
+        buildGlass(root);
         buildBundled(root);
         buildColour(root, "Accent colour", false);
         buildGradient(root);
@@ -122,6 +132,7 @@ public class ThemeActivity extends Activity {
         buildName(root);
         buildWeather(root);
         buildWidgets(root);
+        buildProfiles(root);
 
         LinearLayout actions = Ui.row(this, root);
         Ui.button(this, actions, "Save", new View.OnClickListener() {
@@ -1278,6 +1289,241 @@ public class ThemeActivity extends Activity {
         });
     }
 
+    // ---------------------------------------------------------------- glass finish
+
+    private void buildGlass(LinearLayout root) {
+        Ui.section(this, root, "Glass finish");
+        Ui.text(this, root,
+                "Auto follows the background; Smoke keeps dark glass on any wallpaper; Milky is "
+                        + "white enamel glass made for a black background. Press Save to keep it.",
+                Ui.MUTED, 12);
+        LinearLayout row = Ui.row(this, root);
+        addGlass(row, ThemeProfile.GLASS_AUTO, "Auto");
+        addGlass(row, ThemeProfile.GLASS_SMOKE, "Smoke");
+        addGlass(row, ThemeProfile.GLASS_MILK, "Milky");
+        styleGlass();
+    }
+
+    private void addGlass(LinearLayout row, final String value, String label) {
+        TextView chip = Ui.chip(this, row, label, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                glassStyle = value;
+                styleGlass();
+            }
+        });
+        chip.setTag(value);
+        chip.setContentDescription("Glass: " + label);
+        glassChips.add(chip);
+    }
+
+    private void styleGlass() {
+        for (TextView chip : glassChips) {
+            Ui.styleChip(chip, chip.getTag().equals(glassStyle));
+        }
+    }
+
+    // ---------------------------------------------------------------- profiles
+
+    private void buildProfiles(LinearLayout root) {
+        Ui.section(this, root, "Theme profiles");
+        Ui.text(this, root,
+                "A profile is the whole home look: colours, gradient, background mode, glass finish,"
+                        + " widgets and the wallpaper picture. Export writes one .dtvtheme package to "
+                        + "/sdcard/DebloatTV/themes; import reads a package copied into that folder.",
+                Ui.MUTED, 12);
+        profilesBox = new LinearLayout(this);
+        profilesBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(profilesBox);
+
+        refreshProfiles();
+
+        LinearLayout row1 = Ui.row(this, root);
+        Ui.button(this, row1, "Apply profile", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                applySelectedProfile();
+            }
+        });
+        Ui.button(this, row1, "Export profile", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                exportSelectedProfile();
+            }
+        });
+        Ui.button(this, row1, "Save current", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveCurrentProfile();
+            }
+        });
+
+        LinearLayout row2 = Ui.row(this, root);
+        Ui.button(this, row2, "Import from folder", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                chooseImport();
+            }
+        });
+        Ui.button(this, row2, "Delete profile", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                deleteSelectedProfile();
+            }
+        });
+
+        profileStatus = Ui.text(this, root, "", Ui.MUTED, 12);
+        updateProfileStatus();
+    }
+
+    private void refreshProfiles() {
+        profiles.clear();
+        profiles.addAll(Profiles.all(store));
+        if (selectedProfile == null || !containsProfile(selectedProfile.name)) {
+            selectedProfile = profiles.get(0);
+        }
+        profilesBox.removeAllViews();
+        for (final ThemeProfile profile : profiles) {
+            TextView row = new TextView(this);
+            String suffix = profile.builtIn ? "  ·  built in" : "  ·  saved";
+            row.setText(profile.name + suffix);
+            row.setTextSize(14);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setFocusable(true);
+            row.setFocusableInTouchMode(true);
+            row.setClickable(true);
+            row.setBackgroundResource(R.drawable.chip_bg);
+            row.setPadding(Ui.dp(this, 18), Ui.dp(this, 11), Ui.dp(this, 18), Ui.dp(this, 11));
+            row.setContentDescription("Theme profile " + profile.name);
+            row.setSelected(profile.name.equals(selectedProfile.name));
+            row.setTextColor(row.isSelected() ? 0xFF14161C : Ui.ACCENT);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectedProfile = profile;
+                    refreshProfiles();
+                }
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.bottomMargin = Ui.dp(this, 6);
+            profilesBox.addView(row, params);
+        }
+        updateProfileStatus();
+    }
+
+    private boolean containsProfile(String name) {
+        for (ThemeProfile profile : profiles) {
+            if (profile.name.equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void updateProfileStatus() {
+        if (profileStatus == null) {
+            return;
+        }
+        int packages = Profiles.packages().size();
+        String selected = selectedProfile == null ? "none" : selectedProfile.name;
+        profileStatus.setText("Selected: " + selected + "  ·  " + packages
+                + " package(s) in " + Profiles.folder().getAbsolutePath());
+    }
+
+    private void applySelectedProfile() {
+        if (selectedProfile == null) {
+            return;
+        }
+        String issue = Profiles.apply(this, store, selectedProfile);
+        if (issue != null) {
+            Toast.makeText(this, issue, Toast.LENGTH_LONG).show();
+            android.util.Log.i("DebloatTV", "profile: apply issue: " + issue);
+            return;
+        }
+        android.util.Log.i("DebloatTV", "profile: applied " + selectedProfile.name
+                + " (glass=" + selectedProfile.glass + ", mode=" + selectedProfile.mode + ")");
+        Toast.makeText(this, selectedProfile.name + " applied", Toast.LENGTH_SHORT).show();
+        finish();
+    }
+
+    private void exportSelectedProfile() {
+        if (selectedProfile == null) {
+            return;
+        }
+        String result = Profiles.export(this, store, selectedProfile);
+        if (result.startsWith("/")) {
+            Toast.makeText(this, "Exported to " + result, Toast.LENGTH_LONG).show();
+            profileStatus.setText("Exported: " + result);
+        } else {
+            Toast.makeText(this, result, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void saveCurrentProfile() {
+        ThemeProfile captured = ThemeProfile.capture(store, ThemeProfile.CURRENT_NAME);
+        Profiles.save(store, captured);
+        selectedProfile = captured;
+        refreshProfiles();
+        Toast.makeText(this, "Current theme saved as a profile", Toast.LENGTH_SHORT).show();
+        android.util.Log.i("DebloatTV", "profile: saved current theme");
+    }
+
+    private void deleteSelectedProfile() {
+        if (selectedProfile == null) {
+            return;
+        }
+        if (selectedProfile.builtIn || ThemeProfile.CURRENT_NAME.equals(selectedProfile.name)) {
+            Toast.makeText(this, "Built-in profiles cannot be deleted", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Profiles.delete(store, selectedProfile.name);
+        selectedProfile = null;
+        refreshProfiles();
+    }
+
+    private void chooseImport() {
+        final List<File> packages = Profiles.packages();
+        if (packages.isEmpty()) {
+            String where = Profiles.folder().getAbsolutePath();
+            profileStatus.setText("No .dtvtheme package in " + where);
+            Toast.makeText(this, "Copy a .dtvtheme file into " + where, Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] names = new String[packages.size()];
+        for (int i = 0; i < packages.size(); i++) {
+            names[i] = packages.get(i).getName();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Import a theme package")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        importPackage(packages.get(which));
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void importPackage(File file) {
+        try {
+            ThemeProfile profile = Profiles.read(file);
+            Profiles.save(store, profile);
+            selectedProfile = profile;
+            refreshProfiles();
+            profileStatus.setText("Imported " + profile.name + "  ·  press Apply profile");
+            android.util.Log.i("DebloatTV", "profile: imported " + profile.name + " from "
+                    + file.getName());
+        } catch (Exception problem) {
+            String message = problem.getMessage() == null
+                    ? problem.toString() : problem.getMessage();
+            profileStatus.setText("Import failed: " + message);
+            Toast.makeText(this, "Import failed: " + message, Toast.LENGTH_LONG).show();
+            android.util.Log.i("DebloatTV", "profile: import failed: " + message);
+        }
+    }
+
     // ---------------------------------------------------------------- actions
 
     private void save() {
@@ -1293,6 +1539,7 @@ public class ThemeActivity extends Activity {
         store.setRotateOrder(rotateOrder);
         store.setOnlineCategory(onlineCategory);
         store.setWallpaperMode(mode);
+        store.setGlassStyle(glassStyle);
         android.util.Log.i("DebloatTV", "theme: saved mode=" + mode
                 + " background=" + Theme.hex(background) + " accent=" + Theme.hex(accent)
                 + " gradient=" + Gradient.format(stops) + " at " + gradientAngle + "°"

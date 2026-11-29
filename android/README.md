@@ -177,7 +177,7 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
 - **Hero banner** (from Apple TV): the tile you are standing on fills a wide banner with its icon,
   its name, its package and its own colour wash; the default banner is DeBloatTV itself.
   Pressing OK on a tile opens that app.
-- **Home** shows the app shelf; **Apps** shows the same apps as a grid (6 per row, scrolling);
+- **Home** shows the app shelf; **Apps** shows the same apps as a grid (5 per row, scrolling);
   **Tools** shows Debloat & telemetry, Speedup & storage, Bloat & memory, Restore, Diagnostics,
   Theme & weather and the Home settings action, in its own scroll view so the second row is never
   clipped on a 1080p screen.
@@ -186,16 +186,18 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
   against the surface it actually sits on. A white background therefore gets near-black text; the
   hero banner is measured against its own colour wash; the rail and tiles are measured against the
   glass fill, not the page behind it.
-- **Smoked glass** on the rail, tiles, stat cards and tool buttons: a translucent fill with a gentle
+- **Glass finish** on the rail, tiles, stat cards and tool buttons: a translucent fill with a gentle
   top sheen, a hairline edge and an accent ring on focus (`Glass`). The fill is 80% opaque so a
-  label is readable over any wallpaper or gradient, and it switches between smoked dark glass and
-  white frosted glass with the theme.
+  label is readable over any wallpaper or gradient. Three finishes: **Auto** (smoked dark glass on a
+  dark surface, white frost on a light one), **Smoke** (always dark) and **Milky** (white enamel
+  glass with dark text, made for a black background).
 - **Wallpaper-aware**: a picture's own average colour is sampled on a coarse grid and blended 30%
   toward the theme background, so the background keeps a similar hue; the scrim is tinted with that
   harmonised tone and the text colours are computed from it. The decoded picture is cached, and the
   old bitmap is recycled as soon as the picture changes.
-- An optional widget strip: IP address, memory, storage, CPU, network name and live bandwidth. Any
-  live reading turns on a 3 s refresh loop; with all of them off the screen is static and cheap.
+- An optional widget strip: IP address, memory, storage, CPU, network name and live bandwidth,
+  laid out three cards per line so all six fit without running off screen. Any live reading turns
+  on a 3 s refresh loop; with all of them off the screen is static and cheap.
 - Wallpaper driven by the theme settings: solid colour, gradient, one still picture, a rotating
   folder of pictures, or downloaded online wallpapers.
 - An app grid built from `CATEGORY_LEANBACK_LAUNCHER` plus `CATEGORY_LAUNCHER`, capped at **200**
@@ -207,6 +209,9 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
 - Apps are built **once**: the same tiles are moved between the Home shelf and the Apps grid, and
   each icon, label and hero tint is read from the package manager once per app, not once per focus
   move.
+- **Fitted to 1080p**: a 190 dp hero, 112x118 dp tiles with two-line labels, a 134 dp shelf and stat
+  cards three to a line. Long labels ("Amazon Game Center") wrap instead of being cut, and nothing
+  on the home screen scrolls out of view on the owner's AFTT.
 
 ### ThemeActivity — Theme & weather
 
@@ -226,6 +231,17 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
   360 minutes); the folder is read recursively, so subfolders work.
 - **Online wallpapers** — category suggestions fetched from the Wallhaven API; downloads are cached
   in app storage.
+- **Glass finish** — Auto · Smoke · Milky, the panel treatment the home screen draws with.
+- **Theme profiles** — the whole look as one package you can export, import and apply:
+  - a profile carries the background colour, accent, wallpaper mode, gradient stops and angle, glass
+    finish, the picture (when one is set) and the widget toggles;
+  - **Current theme** is seeded from the live settings the first time this screen opens, and
+    **Milky Glass** is built in (black wallpaper + milky white glass);
+  - **Apply profile** writes it and returns to the launcher, **Save current** stores today's look
+    under that name, **Export profile** writes `/sdcard/DebloatTV/themes/<name>.dtvtheme`;
+  - **Import from folder** lists the `.dtvtheme` files in that folder and adds the one you pick as a
+    saved profile (Fire OS 5 has no document picker, so `adb push` a package there and import it);
+  - **Delete profile** removes a saved or imported profile; the built-ins stay.
 - **Your name**, **Weather updates** (5, 15, 30, 60 or 180 minutes; stored value clamped to
   1–1440), **Home widgets** toggles.
 - **Save**, **Defaults** and **Reset home**, the last of which undoes every home-screen
@@ -320,6 +336,8 @@ prints it on Diagnostics.
 - `blocking_enabled` (user intent) and `block_in_app_ads`;
 - home: name, wallpaper path, `wallpaper_mode`, gradient start/end, rotate folder/order/minutes,
   online category, current rotation picture and timestamp;
+- `home_glass_style` (`auto`/`smoke`/`milk`) and `theme_profiles` (every saved profile, one text
+  block each);
 - `home_background`, `home_accent`, `boot_home` (+ `boot_home_on_by_default`, the one-time
   migration marker), `weather_interval_minutes`, widget toggles;
 - animation backups (`anim_*`) taken before animations are disabled.
@@ -330,6 +348,8 @@ prints it on Diagnostics.
   (`<title>-<yyyy-MM-dd_HH-mm-ss>.txt`, including device, Android version and timestamp).
 - `/sdcard/Pictures/DebloatTV/` — where **Copy to Pictures** puts the bundled wallpapers. A
   subfolder on purpose, so the owner's own photos are never overwritten.
+- `/sdcard/DebloatTV/themes/` — exported theme packages (`<name>.dtvtheme`, a ZIP with
+  `profile.txt` and an optional `wallpaper.jpg`) and the drop folder for **Import from folder**.
 
 **App-private storage** — copied still pictures, the rotation cache and downloaded online
 wallpapers live under the app's files/cache directories and disappear when the app is uninstalled.
@@ -338,14 +358,16 @@ wallpapers live under the app's files/cache directories and disappear when the a
 
 ## 7. Source map
 
-Everything is in `android/java/com/debloattv/app/` (32 files, ~9,400 lines), no layout XML — the
+Everything is in `android/java/com/debloattv/app/` (35 files, ~10,700 lines), no layout XML — the
 views are code.
 
 | File | Role |
 | --- | --- |
 | `MainActivity.java` | Landing screen, prerequisite card, module entry points |
 | `HomeActivity.java` | The launcher: Amazon-style rail, Apple-TV-style hero, shelves, wallpaper modes, widgets, rotation scheduling |
-| `ThemeActivity.java` | Appearance, gradient editor, wallpapers, weather interval, widget toggles |
+| `ThemeActivity.java` | Appearance, gradient editor, glass finish, theme profiles, wallpapers, weather interval, widget toggles |
+| `ThemeProfile.java` | Android-free profile model: capture/apply against a store, text form (JVM-testable) |
+| `Profiles.java` | Profile storage, `.dtvtheme` ZIP export/import, built-in Milky Glass |
 | `Gradient.java` | Android-free stop list: parsing `#RRGGBB@40`, ordering, percentage clamps, interpolation (JVM-testable) |
 | `GradientBackdrop.java` | Drawable that paints those stops at any angle through a `LinearGradient` shader |
 | `DebloatActivity.java` | Sinkhole controls, DNS check, catalogue with per-package notes |
@@ -556,6 +578,7 @@ device, Android version and the readings, which is what a bug report needs.
 
 | Version | versionCode | Summary |
 | --- | --- | --- |
+| 1.11.0 | 29 | Exportable theme profiles (settings + wallpaper as one `.dtvtheme` package), built-in Current theme and Milky Glass, three glass finishes, and a home re-fitted so no label or panel is cut at 1080p |
 | 1.10.2 | 28 | Tools section scrolls, so every tool button stays on screen at 1080p |
 | 1.10.1 | 27 | Smoked-glass panels strong enough to guarantee label contrast over gradients and photos; hero text measured against its own wash |
 | 1.10.0 | 26 | WCAG contrast engine, glass surfaces, wallpaper-tone harmonisation, scaled icon bitmaps with teardown, and a one-press memory profile |

@@ -177,11 +177,15 @@ Modules
     icon, label and banner tint is read once per app. Opens itself after every restart unless the
     checkbox on the landing screen is turned off. Registers for CATEGORY_HOME: Android TV and Google
     TV offer it as the system Home; Fire OS 5 ignores third-party Home apps entirely.
-  - Glass and contrast: smoked-glass rail, tiles and stat cards with a focus ring; every text colour
-    is checked against the WCAG contrast ratio of the surface it sits on (including a wallpaper's
-    harmonised tone and the hero banner's own wash), so light themes and bright photos stay legible.
-    Icons are decoded once into 96 px bitmaps, the wallpaper is a single cached bitmap, and both are
-    recycled when the launcher leaves the screen.
+  - Glass and contrast: glass rail, tiles and stat cards with a focus ring, in Auto (smoked or
+    frosted by surface), Smoke and Milky finishes; every text colour is checked against the WCAG
+    contrast ratio of the surface it sits on (including a wallpaper's harmonised tone, the glass
+    fill and the hero banner's own wash), so light themes, milk glass and bright photos stay
+    legible. Icons are decoded once into 96 px bitmaps, the wallpaper is a single cached bitmap, and
+    both are recycled when the launcher leaves the screen.
+  - Theme profiles: save the current look, apply another, and export or import it as one .dtvtheme
+    package (settings plus the wallpaper picture) through /sdcard/DebloatTV/themes. Ships with the
+    Current theme and a Milky Glass profile (white glass on a black wallpaper).
   - Diagnostics: telemetry sinkhole state, shell access, real DNS answers for the telemetry domains,
     storage, memory and which catalog packages are installed.
   - Debloat & telemetry: package disabling via root/self-ADB (verified with pm list packages -d),

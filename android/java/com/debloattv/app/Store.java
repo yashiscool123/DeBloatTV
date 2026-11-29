@@ -29,6 +29,8 @@ public final class Store {
     private static final String KEY_ACCENT = "home_accent";
     private static final String KEY_BOOT_HOME = "boot_home";
     private static final String KEY_BOOT_HOME_DEFAULT = "boot_home_on_by_default";
+    private static final String KEY_GLASS_STYLE = "home_glass_style";
+    private static final String KEY_PROFILES = "theme_profiles";
     private static final String KEY_WEATHER_INTERVAL = "weather_interval_minutes";
     private static final String KEY_WALLPAPER_MODE = "wallpaper_mode";
     private static final String KEY_BLOCK_IN_APP_ADS = "block_in_app_ads";
@@ -146,6 +148,43 @@ public final class Store {
 
     public void setAccentColor(int color) {
         prefs.edit().putInt(KEY_ACCENT, color).apply();
+    }
+
+    /** Panel finish: auto (frosted smoke on light pages, smoked glass on dark), smoke or milk. */
+    public String glassStyle() {
+        String stored = prefs.getString(KEY_GLASS_STYLE, ThemeProfile.GLASS_AUTO);
+        if (ThemeProfile.GLASS_SMOKE.equals(stored) || ThemeProfile.GLASS_MILK.equals(stored)) {
+            return stored;
+        }
+        return ThemeProfile.GLASS_AUTO;
+    }
+
+    public void setGlassStyle(String style) {
+        prefs.edit().putString(KEY_GLASS_STYLE, style == null
+                ? ThemeProfile.GLASS_AUTO : style).apply();
+    }
+
+    // ------------------------------------------------------------ theme profiles
+
+    /** Every saved profile as its text form; written by {@link Profiles}. */
+    public Set<String> profileTexts() {
+        return new HashSet<String>(prefs.getStringSet(KEY_PROFILES, new HashSet<String>()));
+    }
+
+    public void setProfileTexts(Set<String> texts) {
+        prefs.edit().putStringSet(KEY_PROFILES,
+                texts == null ? new HashSet<String>() : new HashSet<String>(texts)).apply();
+    }
+
+    /** One saved profile by name, or null. */
+    public ThemeProfile profile(String name) {
+        for (String text : profileTexts()) {
+            ThemeProfile profile = ThemeProfile.fromText(text, "");
+            if (profile.name.equalsIgnoreCase(name)) {
+                return profile;
+            }
+        }
+        return null;
     }
 
     /** Cached weather: city, temperature, condition and timestamp, tab separated. */
@@ -378,6 +417,7 @@ public final class Store {
                 .remove(KEY_CURRENT_PICTURE_AT)
                 .remove(KEY_BG)
                 .remove(KEY_ACCENT)
+                .remove(KEY_GLASS_STYLE)
                 .remove(KEY_SHOW_CLOCK)
                 .remove(KEY_SHOW_WEATHER)
                 .remove(KEY_SHOW_IP)
