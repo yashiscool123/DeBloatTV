@@ -172,6 +172,9 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
   local-only and honest.
 - When something is knowingly broken, record it (`KnownIssues.md` at the repo root if it grows) and
   mention it in the release notes; do not bury it.
+- The repository is MIT-licensed: `LICENSE` at the root holds the terms, `README.md` names it in a
+  short License section, and `android/README.md` points at the same file. Keep those three in step
+  instead of describing the code as all rights reserved.
 
 ## 11. Build Automation
 

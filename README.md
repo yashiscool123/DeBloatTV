@@ -27,6 +27,7 @@ separately in **[android/README.md](android/README.md)**.
 - [Troubleshooting](#troubleshooting)
 - [Roadmap](#roadmap)
 - [Limitations](#limitations)
+- [License](#license)
 
 ---
 
@@ -541,3 +542,9 @@ do something it refuses.
   disconnected with `adb disconnect` and are not part of the network scan.
 - The server binds loopback only by design; it is a single-user desktop tool, not a hosted service.
 - The Windows launcher and install actions are Windows-specific.
+
+---
+
+## License
+
+MIT — see [`LICENSE`](LICENSE) at the repository root for the full terms.
