@@ -162,6 +162,9 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
 - Every release writes `android/dist/RELEASE-<version>.txt` (version, versionCode, size, SHA-256,
   module summary, known limits).
 - Device/firmware findings that cost real debugging time belong in section 2 of this file.
+- `ToDos.md` owns the roadmap (milestones, differentiators, backlog). Move an item out of it when it
+  ships, and keep the "Explicitly not planned" list accurate — it is the contract that keeps the app
+  local-only and honest.
 - When something is knowingly broken, record it (`KnownIssues.md` at the repo root if it grows) and
   mention it in the release notes; do not bury it.
 

@@ -25,6 +25,7 @@ separately in **[android/README.md](android/README.md)**.
 - [HTTP API](#http-api)
 - [Project structure](#project-structure)
 - [Troubleshooting](#troubleshooting)
+- [Roadmap](#roadmap)
 - [Limitations](#limitations)
 
 ---
@@ -438,6 +439,7 @@ Every connection known to `adb`:
 DeBloatTV/
 ├─ DeBloatTV.bat          one-click launcher: menu and start/stop/deploy/uninstall/status
 ├─ README.md
+├─ ToDos.md               roadmap: milestones, differentiators, backlog
 ├─ package.json           scripts only (start, dev); no dependencies
 ├─ scripts/
 │  └─ debloattv.ps1       lifecycle implementation used by the .bat
@@ -479,6 +481,32 @@ DeBloatTV/
 | Device backup finishes with no data | `adb backup` was not approved on the device, or this Android/Fire OS build ignores it. Approve the prompt, or download `/sdcard` and use app backups instead. |
 | Downloaded files are missing | Look in `storage\downloads\` (or `DEBLOATTV_STORAGE_DIR`); the job log names the exact folder. |
 | App backup pulls nothing | The package name must exist on the device (`pm list packages`); system packages in `/system` may not be pullable. |
+
+---
+
+## Roadmap
+
+The full plan, with the design reasoning and per-item verification notes, lives in
+**[ToDos.md](ToDos.md)**. This is the short version.
+
+Four differentiators drive it: **receipts instead of claims** (every action leaves a before/after
+reading from the device), **undo as a feature** (snapshots and a launcher watchdog), **a home screen
+that is the control panel** (firmware settings, footprint and blockers in one place), and
+**rootless first, root optional**.
+
+| Milestone | Theme | What it adds |
+| --- | --- | --- |
+| **1.14** | Proof and safety | Per-action receipts + reports, a full-device snapshot (packages, animations, blocking, launcher) with stepwise restore, and a watchdog that re-enables the stock launcher if a replacement fails to start |
+| **1.15** | The home screen as a dashboard | Per-app memory/DNS footprint, top blocked domains with “what breaks if I block this” notes, and a posture score built only from measured readings |
+| **1.16** | Fleet and portability | Token-guarded app ↔ desktop pairing, pushing a `.dtvtheme` profile to several TVs from this tool, a profile library with previews and optional encrypted packages |
+| **2.0** | Scenes and automation | One-press reversible scenes (theme + apps + DNS + wallpaper), scheduled maintenance while the TV is idle, a rooted boot-logo wizard, and launcher accessories |
+
+Desktop-tool items in the same document: profile push to a connected TV, a receipt viewer for
+`/sdcard/DebloatTV/receipts`, a fleet table, one-click diagnostics bundles and offline notifications.
+
+Not planned, on purpose: no cloud accounts or telemetry upload, no uninstalling apps, no blocking
+content CDNs, no VPN default route, and no feature that pretends Fire OS 5 or a locked bootloader can
+do something it refuses.
 
 ---
 

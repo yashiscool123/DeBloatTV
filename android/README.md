@@ -688,3 +688,21 @@ The repository's `AGENTS.md` is the authority; the rules that shape this app:
 
 No licence file is included in this repository; treat the code as all rights reserved unless the
 owner adds one.
+
+---
+
+## 17. Roadmap
+
+The full plan — design reasoning, constraints and how each item is verified — is in
+**[../ToDos.md](../ToDos.md)**. The app-side summary:
+
+| Milestone | App work |
+| --- | --- |
+| 1.14 | Action receipts (`/sdcard/DebloatTV/receipts`), full-device snapshot and stepwise restore, launcher takeover watchdog |
+| 1.15 | Apps & footprint panel (PSS + install size), DNS insights (top blocked domains, allow-list warnings), measured posture score |
+| 1.16 | Read-only fleet endpoint with token auth, profile library with real previews, optional encrypted `.dtvtheme` |
+| 2.0 | Reversible scenes, idle-time maintenance, rooted boot-logo wizard, weather/photo-frame accessories |
+
+Everything stays inside the existing rules: API 21, no AndroidX or new dependencies, a caution
+dialog and a backup before anything destructive, and a raw refusal instead of a friendly fiction
+when the firmware says no.
