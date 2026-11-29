@@ -9,7 +9,7 @@ This document covers the Android application in `android/`: what each screen doe
 actually works, how to build it, how to install it, and what is known not to work on which firmware.
 
 - Package: `com.debloattv.app`
-- Current version: **1.5.0** (versionCode 19)
+- Current version: **1.9.0** (versionCode 23)
 - minSdk 21 (Android 5.0) · targetSdk 34
 - No Gradle, no AndroidX, no support libraries: plain `Activity`, `FrameLayout`/`LinearLayout` and
   views built in Java. Java 8 source and bytecode.
@@ -158,18 +158,29 @@ Answers "what should I remove?" without guessing:
 ### DiagnosticsActivity — Diagnostics
 
 Read-only readings, for when something behaves unexpectedly: blocking state and counters, DNS
-resolution results, storage and memory figures, the catalogue's view of installed packages, and the
+resolution results, storage and memory figures (including a write-and-remove mount check, so a
+read-only or half-mounted shared storage shows up as an error instead of as an app that "cannot open
+files"), the catalogue's view of installed packages, **apps this firmware cannot run**, and the
 platform capability line. Reports can be written as a text file (see
 [Where things are stored](#6-where-things-are-stored)).
 
-### HomeActivity — the clean home screen
+### HomeActivity — the launcher
 
-- Your name, a clock, and the weather for your IP location.
-- An optional widget strip: clock, weather, IP address, memory, storage, CPU, network name and live
-  bandwidth. Any live reading turns on a 2 s refresh loop; with all of them off the screen is static
-  and cheap.
-- Wallpaper driven by the theme settings: solid colour, vertical gradient, one still picture, a
-  rotating folder of pictures, or downloaded online wallpapers.
+A hybrid of the Amazon Fire TV launcher and the Apple TV one.
+
+- **Left rail** (from Amazon): `DebloatTV`, the sections `Home`, `Apps` and `Tools`, and underneath
+  the greeting, the large clock, the date, the weather line and the live sinkhole state.
+  Sections change when you press OK on a rail item, never just by passing over it.
+- **Hero banner** (from Apple TV): the tile you are standing on fills a wide banner with its icon,
+  its name, its package and its own colour wash; the default banner is DeBloatTV itself.
+  Pressing OK on a tile opens that app.
+- **Home** shows the app shelf; **Apps** shows the same apps as a grid (6 per row, scrolling);
+  **Tools** shows Debloat & telemetry, Speedup & storage, Bloat & memory, Restore, Diagnostics,
+  Theme & weather and the Home settings action.
+- An optional widget strip: IP address, memory, storage, CPU, network name and live bandwidth. Any
+  live reading turns on a 3 s refresh loop; with all of them off the screen is static and cheap.
+- Wallpaper driven by the theme settings: solid colour, gradient, one still picture, a rotating
+  folder of pictures, or downloaded online wallpapers.
 - An app grid built from `CATEGORY_LEANBACK_LAUNCHER` plus `CATEGORY_LAUNCHER`, capped at **200**
   apps, sorted for D-pad traversal.
 - On Android TV / Google TV it can be chosen as the system Home (priority 1000 `HOME` intent
@@ -182,7 +193,11 @@ platform capability line. Reports can be written as a text file (see
 - **Background** mode: Solid colour · Gradient · Picture · Rotating folder · Online.
 - **Wallpapers included with the app** — how many pictures the APK carries, how many are already on
   the device, **Copy to Pictures** and **Use device Pictures folder**.
-- **Gradient colours** — start and end, editable as focusable swatches or by typing a hex value.
+- **Gradient colours** — **two to five stops**, each with its own colour and its own position in
+  percent, plus a direction of 0°, 45°, 90°, 135°, 180°, 225°, 270° or 315°. Select a stop with
+  `Stop 1…5`, pick its colour from the 18-swatch palette, and move it with `−10% / −5% / +5% /
+  +10%`; `Add colour` inserts a stop in the widest gap, `Remove colour` takes the selected one out
+  (never below two). The preview is the real renderer, so it matches the home screen exactly.
 - **Picture** — pick a still image; the picker scans `Pictures`, `Pictures/DebloatTV`, `Download`,
   `DCIM`, `DCIM/Camera` and the root of shared storage, and the chosen image is copied into app
   storage so it survives the source being deleted.
@@ -301,18 +316,21 @@ wallpapers live under the app's files/cache directories and disappear when the a
 
 ## 7. Source map
 
-Everything is in `android/java/com/debloattv/app/` (29 files, ~8,100 lines), no layout XML — the
+Everything is in `android/java/com/debloattv/app/` (32 files, ~9,400 lines), no layout XML — the
 views are code.
 
 | File | Role |
 | --- | --- |
 | `MainActivity.java` | Landing screen, prerequisite card, module entry points |
-| `HomeActivity.java` | Clean home: wallpaper modes, widgets, app grid, rotation scheduling |
-| `ThemeActivity.java` | Appearance, wallpapers, weather interval, widget toggles |
+| `HomeActivity.java` | The launcher: Amazon-style rail, Apple-TV-style hero, shelves, wallpaper modes, widgets, rotation scheduling |
+| `ThemeActivity.java` | Appearance, gradient editor, wallpapers, weather interval, widget toggles |
+| `Gradient.java` | Android-free stop list: parsing `#RRGGBB@40`, ordering, percentage clamps, interpolation (JVM-testable) |
+| `GradientBackdrop.java` | Drawable that paints those stops at any angle through a `LinearGradient` shader |
 | `DebloatActivity.java` | Sinkhole controls, DNS check, catalogue with per-package notes |
 | `SpeedupActivity.java` | Performance, storage and animation actions |
 | `RestoreActivity.java` | Undo per package and per area |
-| `DiagnosticsActivity.java` | Read-only readings and report writing |
+| `DiagnosticsActivity.java` | Read-only readings, app-compatibility scan and report writing |
+| `AppCompat.java` | Android-free "can this app run here" decision (targetSdk vs firmware, ABI coverage); JVM-testable |
 | `SuggestionsActivity.java` | Bloat & memory: suggested packages, disable action, RAM ranking |
 | `Suggestions.java` | The built-in bloat list, installed filtering, label/memory formatting |
 | `Meminfo.java` | Android-free `/proc/meminfo` numbers and `dumpsys meminfo` parsing (JVM-testable) |
@@ -516,6 +534,8 @@ device, Android version and the readings, which is what a bug report needs.
 
 | Version | versionCode | Summary |
 | --- | --- | --- |
+| 1.9.0 | 23 | The home screen becomes a launcher — Amazon-style left rail plus an Apple-TV-style hero that follows focus — and gradients take up to five colours with per-stop percentages and eight directions |
+| 1.8.0 | 22 | Diagnostics names the apps this firmware cannot run (newer-Android builds, wrong-ABI native code) and checks shared storage with a real write/remove |
 | 1.7.0 | 21 | Per-tracker ticks that work without package control: a stored domain allow-list the DNS sinkhole honours |
 | 1.6.0 | 20 | *Bloat & memory* screen: 24 suggestions filtered to installed packages, reversible disable, RAM ranking from `dumpsys meminfo` |
 | 1.5.0 | 19 | Sample wallpapers bundled into the APK; copy to `Pictures/DebloatTV`; *Use device Pictures folder* |

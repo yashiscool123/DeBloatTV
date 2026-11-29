@@ -34,6 +34,8 @@ public final class Store {
     private static final String KEY_ALLOWED_DOMAINS = "domains_allowed";
     private static final String KEY_GRADIENT_START = "home_gradient_start";
     private static final String KEY_GRADIENT_END = "home_gradient_end";
+    private static final String KEY_GRADIENT_STOPS = "home_gradient_stops";
+    private static final String KEY_GRADIENT_ANGLE = "home_gradient_angle";
     private static final String KEY_ROTATE_FOLDER = "wallpaper_rotate_folder";
     private static final String KEY_ROTATE_ORDER = "wallpaper_rotate_order";
     private static final String KEY_ROTATE_MINUTES = "wallpaper_rotate_minutes";
@@ -171,6 +173,42 @@ public final class Store {
 
     public void setGradientEnd(int color) {
         prefs.edit().putInt(KEY_GRADIENT_END, color).apply();
+    }
+
+    /**
+     * The full stop list as {@code #RRGGBB@40|#RRGGBB@100}. Installs from before 1.9.0 have only the
+     * two legacy colours, so those are turned into a two-stop list on read.
+     */
+    public String gradientStopsRaw() {
+        String stored = prefs.getString(KEY_GRADIENT_STOPS, "");
+        if (stored != null && stored.trim().length() > 0) {
+            return stored;
+        }
+        return Gradient.format(Gradient.defaults(gradientStart(), gradientEnd()));
+    }
+
+    public void setGradientStopsRaw(String raw) {
+        List<Gradient.Stop> stops = Gradient.parse(raw, gradientStart(), gradientEnd());
+        prefs.edit()
+                .putString(KEY_GRADIENT_STOPS, Gradient.format(stops))
+                .putInt(KEY_GRADIENT_START, stops.get(0).color)
+                .putInt(KEY_GRADIENT_END, stops.get(stops.size() - 1).color)
+                .apply();
+    }
+
+    public List<Gradient.Stop> gradientStops() {
+        return Gradient.parse(gradientStopsRaw(), gradientStart(), gradientEnd());
+    }
+
+    /** Direction of the gradient in degrees: 0 is left to right, 90 top to bottom. */
+    public int gradientAngle() {
+        int stored = prefs.getInt(KEY_GRADIENT_ANGLE, Gradient.DEFAULT_ANGLE);
+        int normal = ((stored % 360) + 360) % 360;
+        return normal;
+    }
+
+    public void setGradientAngle(int degrees) {
+        prefs.edit().putInt(KEY_GRADIENT_ANGLE, ((degrees % 360) + 360) % 360).apply();
     }
 
     public String rotateFolder() {
@@ -316,6 +354,8 @@ public final class Store {
                 .remove(KEY_WALLPAPER_MODE)
                 .remove(KEY_GRADIENT_START)
                 .remove(KEY_GRADIENT_END)
+                .remove(KEY_GRADIENT_STOPS)
+                .remove(KEY_GRADIENT_ANGLE)
                 .remove(KEY_ROTATE_FOLDER)
                 .remove(KEY_ROTATE_ORDER)
                 .remove(KEY_ROTATE_MINUTES)

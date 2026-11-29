@@ -17,6 +17,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -31,41 +32,64 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Clean, Apple TV style home screen: your wallpaper, your name, a large clock and the current
- * weather from your public IP, above a row of your own apps. Colours and wallpaper come from the
- * theme editor ({@link ThemeActivity}).
+ * The DeBloatTV launcher: a hybrid of the Amazon Fire TV launcher and the Apple TV one.
  *
- * <p>It registers for {@code CATEGORY_HOME}: Android TV / Google TV offer it as a launcher, while
- * Fire OS keeps its own launcher. The screen says so instead of pretending otherwise.</p>
+ * <p>From Amazon it takes the left navigation rail (Home / Apps / Tools) and the app shelf. From
+ * Apple TV it takes the focus-driven hero — whatever tile you land on fills the banner with its icon
+ * and its own colour wash — plus the large clock and very little chrome.</p>
+ *
+ * <p>It registers for {@code CATEGORY_HOME}, so Android TV and Google TV offer it as a system
+ * launcher; Fire OS keeps Amazon's launcher whatever a third-party app declares. The hint line says
+ * which of the two is happening instead of pretending.</p>
  */
 public class HomeActivity extends Activity {
 
     private static final String SELF = "com.debloattv.app";
     private static final int MAX_APPS = 200;
+    private static final int GRID_COLUMNS = 6;
     private static final int TILE_LABEL = 0xFFEDEEF2;
+
+    private static final int SECTION_HOME = 0;
+    private static final int SECTION_APPS = 1;
+    private static final int SECTION_TOOLS = 2;
 
     private final Handler ticks = new Handler();
     private Store store;
+    private PackageManager pm;
 
     private FrameLayout root;
     private View scrim;
     private ImageView wallpaper;
+
+    private LinearLayout clockBox;
     private TextView clock;
     private TextView date;
     private TextView greeting;
-    private TextView temperature;
-    private TextView condition;
-    private TextView city;
-    private TextView weatherNote;
-    private TextView appsLabel;
-    private TextView hint;
-    private LinearLayout appsRow;
-    private LinearLayout actions;
-    private LinearLayout clockBox;
-    private LinearLayout weatherBox;
+    private TextView weatherLine;
+    private TextView blockLine;
+
+    private FrameLayout hero;
+    private ImageView heroIcon;
+    private TextView heroTitle;
+    private TextView heroSub;
+    private TextView heroTag;
+    private TextView shelfLabel;
     private LinearLayout statsRow;
+
+    private LinearLayout homeBody;
+    private ScrollView appsScroller;
+    private LinearLayout appsGrid;
+    private LinearLayout toolsBody;
+    private HorizontalScrollView shelfScroller;
+    private LinearLayout appsRow;
     private TextView appsEmpty;
+    private TextView hint;
+
+    private final List<TextView> navItems = new ArrayList<TextView>();
+    private int section = SECTION_HOME;
     private View firstTile;
+    private int appCount;
+
     private boolean weatherLoading;
     private long weatherAskedAt;
 
@@ -73,12 +97,14 @@ public class HomeActivity extends Activity {
     private int accent = Theme.DEFAULT_ACCENT;
     private int primaryText = 0xFFEDEEF2;
     private int secondaryText = 0xFF9AA0B0;
+    private int heroBase = Theme.DEFAULT_BACKGROUND;
 
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
             updateClock();
             refreshWeatherNote();
+            updateBlockLine();
             ticks.postDelayed(this, 30000);
         }
     };
@@ -112,10 +138,12 @@ public class HomeActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         store = new Store(this);
+        pm = getPackageManager();
         readTheme();
         buildScreen();
         applyTheme();
         loadApps();
+        updateBlockLine();
     }
 
     @Override
@@ -130,6 +158,7 @@ public class HomeActivity extends Activity {
         maybeResumeBlocking();
         maybeLoadWeather();
         advanceWallpaper();
+        showSection(section);
         focusSomething();
     }
 
@@ -138,13 +167,17 @@ public class HomeActivity extends Activity {
         if (isFinishing()) {
             return;
         }
-        if (firstTile != null) {
-            firstTile.requestFocus();
+        if (section == SECTION_HOME && firstTile != null && firstTile.requestFocus()) {
             return;
         }
-        for (int i = 0; i < actions.getChildCount(); i++) {
-            View child = actions.getChildAt(i);
-            if (child.isFocusable() && child.requestFocus()) {
+        if (section == SECTION_APPS && appsGrid.getChildCount() > 0) {
+            ViewGroup row = (ViewGroup) appsGrid.getChildAt(0);
+            if (row.getChildCount() > 0 && row.getChildAt(0).requestFocus()) {
+                return;
+            }
+        }
+        for (TextView item : navItems) {
+            if (item.requestFocus()) {
                 return;
             }
         }
@@ -161,46 +194,37 @@ public class HomeActivity extends Activity {
     private void readTheme() {
         background = store.bgColor();
         accent = store.accentColor();
-        // Over a gradient the readable text colour comes from the average of both stops.
-        int textBase = Store.MODE_GRADIENT.equals(store.wallpaperMode())
-                ? Theme.blend(store.gradientStart(), store.gradientEnd()) : background;
-        primaryText = Theme.primaryText(textBase);
-        secondaryText = Theme.secondaryText(textBase);
+        heroBase = Store.MODE_GRADIENT.equals(store.wallpaperMode())
+                ? Gradient.blend(store.gradientStops()) : background;
+        primaryText = Theme.primaryText(heroBase);
+        secondaryText = Theme.secondaryText(heroBase);
     }
 
     private void applyTheme() {
         root.setBackgroundColor(background);
         applyBackground();
 
+        brand().setTextColor(accent);
+        for (TextView item : navItems) {
+            item.setTextColor(accent);
+        }
         clock.setTextColor(primaryText);
         date.setTextColor(secondaryText);
         greeting.setTextColor(secondaryText);
-        temperature.setTextColor(primaryText);
-        condition.setTextColor(primaryText);
-        city.setTextColor(secondaryText);
-        weatherNote.setTextColor(secondaryText);
-        appsLabel.setTextColor(accent);
+        weatherLine.setTextColor(secondaryText);
+        blockLine.setTextColor(secondaryText);
         appsEmpty.setTextColor(secondaryText);
-        applyWidgetVisibility();
+        shelfLabel.setTextColor(accent);
         if (hint != null) {
             hint.setTextColor(secondaryText);
         }
-        for (int i = 0; i < actions.getChildCount(); i++) {
-            View child = actions.getChildAt(i);
-            if (child instanceof TextView) {
-                ((TextView) child).setTextColor(accent);
-            }
-        }
-        for (int i = 0; i < appsRow.getChildCount(); i++) {
-            View tile = appsRow.getChildAt(i);
-            if (tile instanceof ViewGroup && ((ViewGroup) tile).getChildCount() > 1) {
-                View label = ((ViewGroup) tile).getChildAt(1);
-                if (label instanceof TextView) {
-                    // Tiles keep their own dark card, so their label stays light on any theme.
-                    ((TextView) label).setTextColor(TILE_LABEL);
-                }
-            }
-        }
+        applyWidgetVisibility();
+    }
+
+    private TextView brandView;
+
+    private TextView brand() {
+        return brandView;
     }
 
     /** Paints the background for the chosen mode: flat colour, gradient, picture or rotation. */
@@ -208,8 +232,8 @@ public class HomeActivity extends Activity {
         String mode = store.wallpaperMode();
         if (Store.MODE_GRADIENT.equals(mode)) {
             wallpaper.setImageDrawable(null);
-            scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    new int[]{store.gradientStart(), store.gradientEnd()}));
+            scrim.setBackground(new GradientBackdrop(store.gradientStops(),
+                    store.gradientAngle()));
             return;
         }
         Bitmap picture = null;
@@ -231,9 +255,11 @@ public class HomeActivity extends Activity {
             return;
         }
         // A picture mode with nothing usable yet falls back to the colour wash, not to a blank screen.
-        scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{background, Theme.shade(background,
-                        Theme.isLight(background) ? 0.93f : 1.35f)}));
+        List<Gradient.Stop> wash = new ArrayList<Gradient.Stop>();
+        wash.add(new Gradient.Stop(background, 0));
+        wash.add(new Gradient.Stop(Theme.shade(background,
+                Theme.isLight(background) ? 0.93f : 1.35f), 100));
+        scrim.setBackground(new GradientBackdrop(wash, store.gradientAngle()));
     }
 
     // ---------------------------------------------------------------- widgets
@@ -243,7 +269,7 @@ public class HomeActivity extends Activity {
             return;
         }
         clockBox.setVisibility(store.showClock() ? View.VISIBLE : View.GONE);
-        weatherBox.setVisibility(store.showWeather() ? View.VISIBLE : View.GONE);
+        weatherLine.setVisibility(store.showWeather() ? View.VISIBLE : View.GONE);
         if (store.showWeather()) {
             maybeLoadWeather();
         }
@@ -293,8 +319,8 @@ public class HomeActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundResource(R.drawable.row_bg);
-        int pad = Ui.dp(this, 12);
-        card.setPadding(pad, Ui.dp(this, 8), pad, Ui.dp(this, 8));
+        int pad = Ui.dp(this, 10);
+        card.setPadding(pad, Ui.dp(this, 6), pad, Ui.dp(this, 6));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.rightMargin = Ui.dp(this, 8);
@@ -370,11 +396,12 @@ public class HomeActivity extends Activity {
 
     private void advanceFromFolder() {
         String folder = store.rotateFolder();
-        java.util.List<java.io.File> pictures = folder.length() == 0
-                ? new java.util.ArrayList<java.io.File>()
+        List<java.io.File> pictures = folder.length() == 0
+                ? new ArrayList<java.io.File>()
                 : Wallpapers.picturesIn(new java.io.File(folder));
         if (pictures.isEmpty()) {
-            android.util.Log.i("DebloatTV", "wallpaper: rotation folder has no pictures (" + folder + ")");
+            android.util.Log.i("DebloatTV", "wallpaper: rotation folder has no pictures ("
+                    + folder + ")");
             return;
         }
         String current = store.currentPicture();
@@ -407,7 +434,7 @@ public class HomeActivity extends Activity {
         final String category = store.onlineCategory();
         WallpaperOnline.suggest(category, new WallpaperOnline.Callback() {
             @Override
-            public void onSuggestions(java.util.List<WallpaperOnline.Suggestion> suggestions) {
+            public void onSuggestions(List<WallpaperOnline.Suggestion> suggestions) {
                 WallpaperOnline.Suggestion pick = null;
                 for (WallpaperOnline.Suggestion suggestion : suggestions) {
                     if (suggestion.image.length() > 0) {
@@ -475,13 +502,120 @@ public class HomeActivity extends Activity {
         root.addView(scrim, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(Ui.dp(this, 56), Ui.dp(this, 40), Ui.dp(this, 56), Ui.dp(this, 36));
-        root.addView(content, new FrameLayout.LayoutParams(
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        root.addView(body, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        content.addView(header());
+        body.addView(rail(), new LinearLayout.LayoutParams(Ui.dp(this, 236),
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        body.addView(contentArea(), new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        setContentView(root);
+    }
+
+    /** The Amazon-style left rail: brand, section list, then the clock and status. */
+    private View rail() {
+        LinearLayout rail = new LinearLayout(this);
+        rail.setOrientation(LinearLayout.VERTICAL);
+        rail.setPadding(Ui.dp(this, 24), Ui.dp(this, 28), Ui.dp(this, 16), Ui.dp(this, 24));
+
+        brandView = new TextView(this);
+        brandView.setText("DebloatTV");
+        brandView.setTextColor(accent);
+        brandView.setTextSize(15);
+        brandView.setAllCaps(true);
+        brandView.setLetterSpacing(0.18f);
+        rail.addView(brandView);
+
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams navParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        navParams.topMargin = Ui.dp(this, 22);
+        rail.addView(nav, navParams);
+        addNav(nav, "Home", SECTION_HOME);
+        addNav(nav, "Apps", SECTION_APPS);
+        addNav(nav, "Tools", SECTION_TOOLS);
+
+        View spacer = new View(this);
+        rail.addView(spacer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        clockBox = new LinearLayout(this);
+        clockBox.setOrientation(LinearLayout.VERTICAL);
+        rail.addView(clockBox);
+
+        greeting = new TextView(this);
+        greeting.setTextColor(secondaryText);
+        greeting.setTextSize(12);
+        clockBox.addView(greeting);
+
+        clock = new TextView(this);
+        clock.setTextColor(primaryText);
+        clock.setTextSize(42);
+        clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        clock.setIncludeFontPadding(false);
+        clock.setPadding(0, Ui.dp(this, 2), 0, 0);
+        clockBox.addView(clock);
+
+        date = new TextView(this);
+        date.setTextColor(secondaryText);
+        date.setTextSize(12);
+        date.setPadding(0, Ui.dp(this, 2), 0, 0);
+        clockBox.addView(date);
+
+        weatherLine = new TextView(this);
+        weatherLine.setTextColor(secondaryText);
+        weatherLine.setTextSize(12);
+        weatherLine.setPadding(0, Ui.dp(this, 10), 0, 0);
+        weatherLine.setText("Weather");
+        rail.addView(weatherLine);
+
+        blockLine = new TextView(this);
+        blockLine.setTextColor(secondaryText);
+        blockLine.setTextSize(11);
+        blockLine.setPadding(0, Ui.dp(this, 6), 0, 0);
+        blockLine.setText("Sinkhole off");
+        rail.addView(blockLine);
+
+        return rail;
+    }
+
+    private void addNav(LinearLayout parent, String label, final int value) {
+        final TextView item = new TextView(this);
+        item.setText(label);
+        item.setTextSize(14);
+        item.setTextColor(accent);
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setFocusable(true);
+        item.setFocusableInTouchMode(true);
+        item.setClickable(true);
+        item.setBackgroundResource(R.drawable.row_bg);
+        item.setPadding(Ui.dp(this, 16), Ui.dp(this, 11), Ui.dp(this, 16), Ui.dp(this, 11));
+        item.setContentDescription(label + " section");
+        item.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSection(value);
+            }
+        });
+        // Deliberately not switched on focus: browsing the rail must not change the page under the
+        // user, which used to leave the heading and the shelf disagreeing.
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = Ui.dp(this, 6);
+        parent.addView(item, params);
+        navItems.add(item);
+    }
+
+    private View contentArea() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(Ui.dp(this, 8), Ui.dp(this, 30), Ui.dp(this, 48), Ui.dp(this, 24));
+
+        content.addView(heroBanner());
 
         statsRow = new LinearLayout(this);
         statsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -491,82 +625,67 @@ public class HomeActivity extends Activity {
         statsParams.topMargin = Ui.dp(this, 10);
         content.addView(statsRow, statsParams);
 
-        content.addView(spacer(0, 1f));
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams headParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        headParams.topMargin = Ui.dp(this, 18);
+        content.addView(head, headParams);
 
-        LinearLayout appsHead = new LinearLayout(this);
-        appsHead.setOrientation(LinearLayout.HORIZONTAL);
-        appsHead.setGravity(Gravity.CENTER_VERTICAL);
-        content.addView(appsHead);
-        appsLabel = new TextView(this);
-        appsLabel.setText("YOUR APPS");
-        appsLabel.setTextColor(accent);
-        appsLabel.setTextSize(12);
-        appsLabel.setAllCaps(true);
-        appsLabel.setLetterSpacing(0.12f);
-        appsHead.addView(appsLabel);
+        shelfLabel = new TextView(this);
+        shelfLabel.setText("Your apps");
+        shelfLabel.setTextColor(accent);
+        shelfLabel.setTextSize(12);
+        shelfLabel.setAllCaps(true);
+        shelfLabel.setLetterSpacing(0.14f);
+        head.addView(shelfLabel);
+
         appsEmpty = new TextView(this);
         appsEmpty.setText("  ·  loading…");
         appsEmpty.setTextColor(secondaryText);
         appsEmpty.setTextSize(12);
-        appsHead.addView(appsEmpty);
+        head.addView(appsEmpty);
 
-        HorizontalScrollView scroller = new HorizontalScrollView(this);
-        scroller.setHorizontalScrollBarEnabled(false);
-        scroller.setClipToPadding(false);
-        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 118));
-        scrollParams.topMargin = Ui.dp(this, 8);
-        content.addView(scroller, scrollParams);
+        FrameLayout bodies = new FrameLayout(this);
+        content.addView(bodies, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        homeBody = new LinearLayout(this);
+        homeBody.setOrientation(LinearLayout.VERTICAL);
+        bodies.addView(homeBody, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        shelfScroller = new HorizontalScrollView(this);
+        shelfScroller.setHorizontalScrollBarEnabled(false);
+        shelfScroller.setClipToPadding(false);
+        LinearLayout.LayoutParams shelfParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 128));
+        shelfParams.topMargin = Ui.dp(this, 10);
+        homeBody.addView(shelfScroller, shelfParams);
 
         appsRow = new LinearLayout(this);
         appsRow.setOrientation(LinearLayout.HORIZONTAL);
         appsRow.setGravity(Gravity.CENTER_VERTICAL);
-        scroller.addView(appsRow, new HorizontalScrollView.LayoutParams(
+        shelfScroller.addView(appsRow, new HorizontalScrollView.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        content.addView(spacer(Ui.dp(this, 10), 0f));
+        appsScroller = new ScrollView(this);
+        appsScroller.setVerticalScrollBarEnabled(false);
+        appsScroller.setVisibility(View.GONE);
+        bodies.addView(appsScroller, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        appsGrid = new LinearLayout(this);
+        appsGrid.setOrientation(LinearLayout.VERTICAL);
+        appsGrid.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+        appsScroller.addView(appsGrid);
 
-        actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        content.addView(actions);
-        action(actions, "Debloat", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(HomeActivity.this, DebloatActivity.class));
-            }
-        });
-        action(actions, "Speedup", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(HomeActivity.this, SpeedupActivity.class));
-            }
-        });
-        action(actions, "Restore", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(HomeActivity.this, RestoreActivity.class));
-            }
-        });
-        action(actions, "Diagnostics", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(HomeActivity.this, DiagnosticsActivity.class));
-            }
-        });
-        action(actions, "Theme", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(HomeActivity.this, ThemeActivity.class));
-            }
-        });
-        action(actions, Capabilities.homeReplacementPossible() ? "Make default Home" : "Home settings",
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        openHomeSettings();
-                    }
-                });
+        toolsBody = new LinearLayout(this);
+        toolsBody.setOrientation(LinearLayout.VERTICAL);
+        toolsBody.setVisibility(View.GONE);
+        bodies.addView(toolsBody, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        buildTools(toolsBody);
 
         hint = new TextView(this);
         hint.setText(Capabilities.homeMessage());
@@ -575,79 +694,188 @@ public class HomeActivity extends Activity {
         hint.setPadding(0, Ui.dp(this, 12), 0, 0);
         content.addView(hint);
 
-        setContentView(root);
+        return content;
     }
 
-    private View header() {
+    /** The Apple TV part: a wide banner that follows whatever tile currently has focus. */
+    private View heroBanner() {
+        hero = new FrameLayout(this);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 248));
+        hero.setLayoutParams(params);
+        hero.setPadding(Ui.dp(this, 28), Ui.dp(this, 24), Ui.dp(this, 28), Ui.dp(this, 24));
+
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.TOP);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        hero.addView(row, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
-        clockBox = left;
-        row.addView(left, new LinearLayout.LayoutParams(0,
+        heroIcon = new ImageView(this);
+        heroIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        row.addView(heroIcon, new LinearLayout.LayoutParams(Ui.dp(this, 132),
+                Ui.dp(this, 132)));
+
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(Ui.dp(this, 26), 0, 0, 0);
+        row.addView(words, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        greeting = new TextView(this);
-        greeting.setTextColor(secondaryText);
-        greeting.setTextSize(15);
-        left.addView(greeting);
+        heroTitle = new TextView(this);
+        heroTitle.setTextColor(primaryText);
+        heroTitle.setTextSize(34);
+        heroTitle.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        words.addView(heroTitle);
 
-        clock = new TextView(this);
-        clock.setTextColor(primaryText);
-        clock.setTextSize(64);
-        clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        clock.setIncludeFontPadding(false);
-        clock.setPadding(0, Ui.dp(this, 2), 0, 0);
-        left.addView(clock);
+        heroSub = new TextView(this);
+        heroSub.setTextColor(secondaryText);
+        heroSub.setTextSize(13);
+        heroSub.setPadding(0, Ui.dp(this, 4), 0, 0);
+        words.addView(heroSub);
 
-        date = new TextView(this);
-        date.setTextColor(secondaryText);
-        date.setTextSize(16);
-        date.setPadding(0, Ui.dp(this, 4), 0, 0);
-        left.addView(date);
+        heroTag = new TextView(this);
+        heroTag.setTextColor(accent);
+        heroTag.setTextSize(11);
+        heroTag.setAllCaps(true);
+        heroTag.setLetterSpacing(0.12f);
+        heroTag.setPadding(0, Ui.dp(this, 12), 0, 0);
+        words.addView(heroTag);
 
-        LinearLayout right = new LinearLayout(this);
-        right.setOrientation(LinearLayout.VERTICAL);
-        right.setGravity(Gravity.END);
-        weatherBox = right;
-        row.addView(right, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        temperature = new TextView(this);
-        temperature.setTextColor(primaryText);
-        temperature.setTextSize(38);
-        temperature.setGravity(Gravity.END);
-        temperature.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        right.addView(temperature);
-
-        condition = new TextView(this);
-        condition.setTextColor(primaryText);
-        condition.setTextSize(15);
-        condition.setGravity(Gravity.END);
-        right.addView(condition);
-
-        city = new TextView(this);
-        city.setTextColor(secondaryText);
-        city.setTextSize(13);
-        city.setGravity(Gravity.END);
-        right.addView(city);
-
-        weatherNote = new TextView(this);
-        weatherNote.setTextColor(secondaryText);
-        weatherNote.setTextSize(11);
-        weatherNote.setGravity(Gravity.END);
-        right.addView(weatherNote);
-
-        return row;
+        showDefaultHero();
+        return hero;
     }
 
-    private View spacer(int height, float weight) {
-        View view = new View(this);
-        view.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, height, weight));
-        return view;
+    private void showDefaultHero() {
+        if (heroTitle == null) {
+            return;
+        }
+        try {
+            heroIcon.setImageDrawable(getPackageManager().getApplicationIcon(getPackageName()));
+        } catch (Throwable ignored) {
+        }
+        heroTitle.setText("DebloatTV");
+        heroSub.setText("Debloat, de-telemetry and speed up this TV");
+        heroTag.setText("Left rail · pick a section");
+        paintHero(accent);
+    }
+
+    /** Washes the banner in the focused app's own colour, the way the Apple TV top shelf does. */
+    private void paintHero(int colour) {
+        List<Gradient.Stop> wash = new ArrayList<Gradient.Stop>();
+        wash.add(new Gradient.Stop((colour & 0x00FFFFFF) | 0x73000000, 0));
+        wash.add(new Gradient.Stop((colour & 0x00FFFFFF) | 0x1F000000, 55));
+        wash.add(new Gradient.Stop((background & 0x00FFFFFF) | 0x59000000, 100));
+        hero.setBackground(new GradientBackdrop(wash, 0, Ui.dp(this, 18)));
+    }
+
+    private void showHero(final ResolveInfo info) {
+        if (heroTitle == null || info == null) {
+            return;
+        }
+        String label = String.valueOf(info.loadLabel(pm));
+        try {
+            heroIcon.setImageDrawable(info.loadIcon(pm));
+        } catch (Throwable ignored) {
+        }
+        heroTitle.setText(label);
+        heroSub.setText(info.activityInfo.packageName);
+        heroTag.setText("Press OK to open");
+        int colour = accent;
+        try {
+            colour = dominantColour(info.loadIcon(pm));
+        } catch (Throwable ignored) {
+        }
+        paintHero(colour);
+    }
+
+    /** A rough average of the icon's visible pixels, used only as the banner's tint. */
+    private int dominantColour(android.graphics.drawable.Drawable icon) {
+        Bitmap bitmap = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas = new android.graphics.Canvas(bitmap);
+        icon.setBounds(0, 0, 24, 24);
+        icon.draw(canvas);
+        long red = 0;
+        long green = 0;
+        long blue = 0;
+        int counted = 0;
+        for (int y = 0; y < 24; y++) {
+            for (int x = 0; x < 24; x++) {
+                int pixel = bitmap.getPixel(x, y);
+                if (((pixel >>> 24) & 0xFF) < 128) {
+                    continue;
+                }
+                red += (pixel >> 16) & 0xFF;
+                green += (pixel >> 8) & 0xFF;
+                blue += pixel & 0xFF;
+                counted++;
+            }
+        }
+        bitmap.recycle();
+        if (counted == 0) {
+            return accent;
+        }
+        int colour = 0xFF000000 | ((int) (red / counted) << 16)
+                | ((int) (green / counted) << 8) | (int) (blue / counted);
+        // Very dark icon backgrounds make a useless wash; fall back to the accent.
+        return Gradient.luminance(colour) < 40 ? accent : colour;
+    }
+
+    private void buildTools(LinearLayout parent) {
+        Ui.text(this, parent, "The same controls as the DebloatTV app, one press away.",
+                secondaryText, 12);
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.setPadding(0, Ui.dp(this, 16), 0, 0);
+        parent.addView(row1);
+        action(row1, "Debloat & telemetry", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(HomeActivity.this, DebloatActivity.class));
+            }
+        });
+        action(row1, "Speedup & storage", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(HomeActivity.this, SpeedupActivity.class));
+            }
+        });
+        action(row1, "Bloat & memory", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(HomeActivity.this, SuggestionsActivity.class));
+            }
+        });
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.setPadding(0, Ui.dp(this, 10), 0, 0);
+        parent.addView(row2);
+        action(row2, "Restore", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(HomeActivity.this, RestoreActivity.class));
+            }
+        });
+        action(row2, "Diagnostics", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(HomeActivity.this, DiagnosticsActivity.class));
+            }
+        });
+        action(row2, "Theme & weather", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(HomeActivity.this, ThemeActivity.class));
+            }
+        });
+        action(row2, Capabilities.homeReplacementPossible() ? "Make default Home" : "Home settings",
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openHomeSettings();
+                    }
+                });
     }
 
     private void action(LinearLayout parent, String label, View.OnClickListener listener) {
@@ -660,12 +888,36 @@ public class HomeActivity extends Activity {
         button.setFocusableInTouchMode(true);
         button.setClickable(true);
         button.setBackgroundResource(R.drawable.row_bg);
-        button.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
+        button.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.rightMargin = Ui.dp(this, 10);
         parent.addView(button, params);
+    }
+
+    // ---------------------------------------------------------------- sections
+
+    private void showSection(int value) {
+        section = value;
+        homeBody.setVisibility(value == SECTION_HOME ? View.VISIBLE : View.GONE);
+        appsScroller.setVisibility(value == SECTION_APPS ? View.VISIBLE : View.GONE);
+        toolsBody.setVisibility(value == SECTION_TOOLS ? View.VISIBLE : View.GONE);
+        shelfLabel.setText(value == SECTION_APPS ? "All apps"
+                : value == SECTION_TOOLS ? "Tools" : "Your apps");
+        for (int i = 0; i < navItems.size(); i++) {
+            navItems.get(i).setSelected(i == value);
+        }
+        if (value == SECTION_TOOLS) {
+            showDefaultHero();
+        } else if (value == SECTION_APPS && appsGrid.getChildCount() > 0) {
+            ViewGroup row = (ViewGroup) appsGrid.getChildAt(0);
+            if (row.getChildCount() > 0) {
+                row.getChildAt(0).requestFocus();
+            }
+        } else if (value == SECTION_HOME && firstTile != null) {
+            firstTile.requestFocus();
+        }
     }
 
     // ---------------------------------------------------------------- clock + name
@@ -682,6 +934,19 @@ public class HomeActivity extends Activity {
         return name.length() == 0 ? part : part + ", " + name;
     }
 
+    /** Reads the sinkhole's real state, so the rail never claims a tunnel that is not there. */
+    private void updateBlockLine() {
+        if (blockLine == null) {
+            return;
+        }
+        if (!store.blockingDesired()) {
+            blockLine.setText("Sinkhole off");
+            return;
+        }
+        blockLine.setText(TelemetryVpn.isActive(this) ? "Sinkhole active · 120 domains"
+                : "Sinkhole starting…");
+    }
+
     /** A booted TV may refuse the tunnel before networking is ready; retry once we are in front. */
     private void maybeResumeBlocking() {
         if (store.blockingDesired() && !TelemetryVpn.isActive(this)) {
@@ -693,9 +958,11 @@ public class HomeActivity extends Activity {
     // ---------------------------------------------------------------- weather
 
     private void maybeLoadWeather() {
+        if (!store.showWeather()) {
+            return;
+        }
         String cache = store.weatherText();
         showCachedWeather(cache);
-        refreshWeatherNote();
 
         long now = System.currentTimeMillis();
         long interval = store.weatherIntervalMinutes() * 60000L;
@@ -706,6 +973,7 @@ public class HomeActivity extends Activity {
             return;
         }
         if (age < interval) {
+            refreshWeatherNote();
             scheduleWeatherRefresh(Math.max(10000L, interval - age));
             return;
         }
@@ -716,7 +984,7 @@ public class HomeActivity extends Activity {
 
         weatherAskedAt = now;
         weatherLoading = true;
-        weatherNote.setText("updating…");
+        weatherLine.setText("Weather · updating…");
         android.util.Log.i("DebloatTV", "weather: refreshing, every "
                 + store.weatherIntervalMinutes() + " min");
         Weather.load(new Weather.Callback() {
@@ -726,10 +994,9 @@ public class HomeActivity extends Activity {
                     @Override
                     public void run() {
                         weatherLoading = false;
-                        temperature.setText(Math.round(result.temperature) + "°");
-                        condition.setText(result.condition);
-                        city.setText(result.city.length() == 0 ? "nearby" : result.city);
-                        weatherNote.setText("now · IP location");
+                        weatherLine.setText(Math.round(result.temperature) + "°  ·  "
+                                + result.condition + "  ·  "
+                                + (result.city.length() == 0 ? "nearby" : result.city));
                         store.setWeatherText(result.city + "\t" + Math.round(result.temperature)
                                 + "\t" + result.condition + "\t" + System.currentTimeMillis());
                         refreshWeatherNote();
@@ -744,10 +1011,7 @@ public class HomeActivity extends Activity {
                     @Override
                     public void run() {
                         weatherLoading = false;
-                        weatherNote.setText("weather offline");
-                        if (city.getText().length() == 0) {
-                            city.setText("no location");
-                        }
+                        weatherLine.setText("Weather offline");
                         android.util.Log.i("DebloatTV", "weather: " + message);
                         refreshWeatherNote();
                         scheduleWeatherRefresh(60000L);
@@ -766,32 +1030,29 @@ public class HomeActivity extends Activity {
 
     /** Keeps the note honest as the reading ages: "12 min ago · every 30 min". */
     private void refreshWeatherNote() {
-        if (weatherLoading) {
+        if (weatherLoading || weatherLine == null) {
             return;
         }
-        String[] parts = store.weatherText().split("\t");
+        String cache = store.weatherText();
+        String[] parts = cache.split("\t");
+        String every = "every " + store.weatherIntervalMinutes() + " min";
         if (parts.length < 4) {
-            weatherNote.setText("every " + store.weatherIntervalMinutes() + " min");
+            weatherLine.setText("Weather  ·  " + every);
             return;
         }
-        long age = cacheAge(store.weatherText(), System.currentTimeMillis());
-        weatherNote.setText(ageText(age) + "  ·  every " + store.weatherIntervalMinutes() + " min");
+        long age = cacheAge(cache, System.currentTimeMillis());
+        weatherLine.setText(parts[1] + "°  ·  " + parts[2] + "  ·  " + ageText(age)
+                + "  ·  " + every);
     }
 
     /** Paints the stored reading, or the placeholder when there is nothing usable yet. */
     private void showCachedWeather(String cache) {
         String[] parts = cache.split("\t");
         if (parts.length < 4) {
-            temperature.setText("--°");
-            condition.setText("Weather");
-            city.setText("locating…");
+            weatherLine.setText("Weather  ·  locating…");
             return;
         }
-        temperature.setText(parts[1] + "°");
-        condition.setText(parts[2]);
-        city.setText(parts[0]);
-        long age = cacheAge(cache, System.currentTimeMillis());
-        weatherNote.setText(age == Long.MAX_VALUE ? "IP location" : ageText(age));
+        weatherLine.setText(parts[1] + "°  ·  " + parts[2] + "  ·  " + parts[0]);
     }
 
     /** Milliseconds since the reading was stored; {@link Long#MAX_VALUE} when there is none. */
@@ -810,18 +1071,17 @@ public class HomeActivity extends Activity {
     private String ageText(long age) {
         long minutes = age / 60000L;
         if (minutes < 2) {
-            return "just now · IP location";
+            return "now";
         }
         if (minutes < 60) {
-            return minutes + " min ago · IP location";
+            return minutes + " min ago";
         }
-        return (minutes / 60) + " h ago · IP location";
+        return (minutes / 60) + " h ago";
     }
 
     // ---------------------------------------------------------------- apps
 
     private void loadApps() {
-        final PackageManager pm = getPackageManager();
         Map<String, ResolveInfo> byPackage = new LinkedHashMap<String, ResolveInfo>();
 
         Intent leanback = new Intent(Intent.ACTION_MAIN);
@@ -847,13 +1107,15 @@ public class HomeActivity extends Activity {
         });
 
         appsRow.removeAllViews();
+        appsGrid.removeAllViews();
         firstTile = null;
         int shown = 0;
+        LinearLayout gridRow = null;
         for (ResolveInfo info : apps) {
             if (shown >= MAX_APPS) {
                 break;
             }
-            View tile = tile(pm, info);
+            View tile = tile(info);
             if (tile == null) {
                 continue;
             }
@@ -861,17 +1123,26 @@ public class HomeActivity extends Activity {
             if (firstTile == null) {
                 firstTile = tile;
             }
+            if (shown % GRID_COLUMNS == 0) {
+                gridRow = new LinearLayout(this);
+                gridRow.setOrientation(LinearLayout.HORIZONTAL);
+                gridRow.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+                appsGrid.addView(gridRow);
+            }
+            View gridTile = tile(info);
+            if (gridTile != null) {
+                gridRow.addView(gridTile);
+            }
             shown++;
         }
 
+        appCount = shown;
         if (shown == 0) {
             appsEmpty.setText("  ·  no launchable apps found");
+            showDefaultHero();
             focusSomething();
         } else {
             appsEmpty.setText("  ·  " + shown + " found");
-            if (firstTile != null) {
-                firstTile.requestFocus();
-            }
         }
     }
 
@@ -886,7 +1157,7 @@ public class HomeActivity extends Activity {
         map.put(pkg, info);
     }
 
-    private View tile(final PackageManager pm, final ResolveInfo info) {
+    private View tile(final ResolveInfo info) {
         final String pkg = info.activityInfo.packageName;
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
@@ -907,9 +1178,7 @@ public class HomeActivity extends Activity {
             icon.setImageDrawable(info.loadIcon(pm));
         } catch (Throwable ignored) {
         }
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
-                Ui.dp(this, 44), Ui.dp(this, 44));
-        tile.addView(icon, iconParams);
+        tile.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
 
         TextView label = new TextView(this);
         label.setText(String.valueOf(info.loadLabel(pm)));
@@ -924,6 +1193,14 @@ public class HomeActivity extends Activity {
         tile.addView(label, labelParams);
 
         tile.setContentDescription("Open " + String.valueOf(info.loadLabel(pm)));
+        tile.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (hasFocus) {
+                    showHero(info);
+                }
+            }
+        });
         tile.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

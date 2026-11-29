@@ -436,3 +436,62 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
 - `Blocklist` stays Android-free, so the allow-list logic is testable off-device with
   `javac Blocklist.java Check.java`; cover 120/36, one allowed domain (119/35), ads domains with the
   ads toggle off, unknown entries, an all-allowed list, and suffix matching for allowed subdomains.
+
+## 27. Apps that "do not work" on this stick (1.8.0)
+
+- Symptom that started this: File Manager Plus 3.8.4 opens and closes at once. It is **not** storage.
+  `logcat -b crash` shows the process dying before any activity runs:
+  `java.lang.NoSuchMethodError: No virtual method getSystemService(Ljava/lang/Class;)…` inside
+  `com.alphainventor.filemanager.sharing.QuickShareProvider.onCreate`. That method is API 23; this
+  firmware is API 22 (5.1.1). `dumpsys package com.alphainventor.filemanager` shows
+  `targetSdk=36 versionName=3.8.4` — the APK installs because its `minSdkVersion` is low, but it was
+  built against a modern SDK. No outside tool can patch another app's code; the remedies are an
+  older build of that app or a different app.
+- Movian 7.0.287 is the other kind: `UnsatisfiedLinkError … couldn't find "libm7.so"` with
+  `nativeLibraryDirectories=[/vendor/lib, /system/lib]`, i.e. the APK carries `lib/x86` and the stick
+  is ARM. Check with `aapt2 dump badging <apk> | grep native-code` before blaming the app.
+- `DiagnosticsActivity` now lists this itself under **Apps that may not run here** (`AppCompat`),
+  reading each installed third-party APK's `targetSdkVersion` and its `lib/<abi>` entries. A newer
+  target Android is reported as a warning, never as a verdict — Netflix, Hotstar and similar run fine
+  with a modern targetSdk. A missing ABI is the only hard failure.
+- Storage itself was healthy on the reference device and is now checked, not assumed: `/data`
+  ext4 rw, `/mnt/shell/emulated` fuse rw, `df /sdcard` 5.9 G with 2.6 G free, no `EXT4-fs error` or
+  `I/O error` in `logcat`/`dmesg`, and `BootReceiver … Checking for fsck errors` with nothing after
+  it. The Diagnostics storage line writes and removes one file in `/sdcard/DebloatTV/` so a read-only
+  or half-mounted shared storage is reported as an error instead of as an app that "cannot open
+  files".
+- `AppCompat` is Android-free (`reason`, `apkAbis`, `releaseName`) and is checked on the host JVM
+  against real APKs pulled from the stick; `DiagnosticsActivity` only supplies the numbers.
+
+## 28. The launcher and the gradient engine (1.9.0)
+
+- `HomeActivity` is now a launcher rather than one app row: an Amazon-style **left rail**
+  (`Home` / `Apps` / `Tools`, clock, weather, sinkhole state) and an Apple-TV-style **hero banner**
+  that repaints with the icon, name, package and averaged colour of whichever tile has focus.
+  `showHero(info)` reads the icon into a 24x24 bitmap and averages opaque pixels; anything darker
+  than luminance 40 is ignored in favour of the accent, because a near-black icon makes an invisible
+  wash. That bitmap is the only allocation per focus move - do not enlarge it.
+- Section switching is **click-only on purpose**. Wiring `showSection` into the rail's
+  `OnFocusChangeListener` (the Amazon behaviour) left the heading and the body disagreeing when
+  focus moved on to a tile or came back after `onResume`: the label said "Tools" while the app shelf
+  was still painted. Browsing the rail must never change the page.
+- `focusSomething()` picks a target per section (first shelf tile, first grid tile, otherwise a rail
+  item). A hidden `HomeBody` still reports `getVisibility() == VISIBLE`, so never use it to decide
+  whether a tile can take focus; check the section instead.
+- The gradient is no longer a two-colour `GradientDrawable`. `Gradient` (Android-free, host-JVM
+  tested with 32 assertions via `javac Gradient.java Check.java`) holds 2-5 stops with positions,
+  and `GradientBackdrop` paints them at any of eight angles through a `LinearGradient` shader whose
+  endpoints are projected onto the rectangle's half-diagonal. `GradientDrawable` cannot do either.
+- Stored form is `#RRGGBB@40|#RRGGBB@100` in `Store.gradientStopsRaw()`; installs from before 1.9.0
+  have only `home_gradient_start/end`, so `gradientStopsRaw()` synthesises the two-stop list on read
+  and `setGradientStopsRaw()` keeps those legacy keys in step. Ends are pinned to 0% and 100% and a
+  middle stop may never cross a neighbour (`normalise()`); `nudgeStop()` clamps against the actual
+  neighbouring positions so the order cannot flip while editing.
+- Text contrast over a multi-stop gradient uses `Gradient.blend()` (the colour halfway along), not
+  the average of two ends.
+- Parsing trap worth remembering: `0x80000000` is `Integer.MIN_VALUE`, so it cannot be a sentinel
+  for "unparseable colour". `Gradient.isColour()` validates the text first; a half-alpha black stop
+  silently vanished before that fix.
+- The same focus/remote caveat as section 21 applies to verifying this screen: the owner may be
+  using the TV while you inject keys, and `uiautomator dump` can then describe a different activity
+  than `mResumedActivity` reports. Read `mResumedActivity` in the same command as the dump.

@@ -43,8 +43,9 @@ public class ThemeActivity extends Activity {
 
     private final List<View> backgroundDots = new ArrayList<View>();
     private final List<View> accentDots = new ArrayList<View>();
-    private final List<View> gradientStartDots = new ArrayList<View>();
-    private final List<View> gradientEndDots = new ArrayList<View>();
+    private final List<View> gradientPaletteDots = new ArrayList<View>();
+    private final List<TextView> stopChips = new ArrayList<TextView>();
+    private final List<TextView> angleChips = new ArrayList<TextView>();
     private final List<TextView> intervalChips = new ArrayList<TextView>();
     private final List<TextView> rotateIntervalChips = new ArrayList<TextView>();
     private final List<TextView> modeChips = new ArrayList<TextView>();
@@ -54,8 +55,12 @@ public class ThemeActivity extends Activity {
     private Store store;
     private int background = Theme.DEFAULT_BACKGROUND;
     private int accent = Theme.DEFAULT_ACCENT;
-    private int gradientStart = Theme.DEFAULT_BACKGROUND;
-    private int gradientEnd = 0xFF1B2130;
+    /** Up to five stops, each with its own colour and its own percentage. */
+    private List<Gradient.Stop> stops = new ArrayList<Gradient.Stop>();
+    private int gradientAngle = Gradient.DEFAULT_ANGLE;
+    private int selectedStop;
+    private LinearLayout stopChipsRow;
+    private TextView positionLabel;
     private int weatherInterval = Store.DEFAULT_WEATHER_INTERVAL;
     private int rotateMinutes = Store.DEFAULT_ROTATE_MINUTES;
     private String rotateOrder = "sequence";
@@ -93,8 +98,9 @@ public class ThemeActivity extends Activity {
         store = new Store(this);
         background = store.bgColor();
         accent = store.accentColor();
-        gradientStart = store.gradientStart();
-        gradientEnd = store.gradientEnd();
+        stops = new ArrayList<Gradient.Stop>(store.gradientStops());
+        gradientAngle = store.gradientAngle();
+        selectedStop = 0;
         weatherInterval = store.weatherIntervalMinutes();
         rotateMinutes = store.rotateMinutes();
         rotateOrder = store.rotateOrder();
@@ -184,19 +190,18 @@ public class ThemeActivity extends Activity {
     }
 
     private void updatePreview() {
-        GradientDrawable shape;
         if (Store.MODE_GRADIENT.equals(mode)) {
-            shape = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                    new int[]{gradientStart, gradientEnd});
+            // The real renderer, so the preview shows the same angles and stop positions as home.
+            preview.setBackground(new GradientBackdrop(stops, gradientAngle, Ui.dp(this, 10)));
         } else {
-            shape = new GradientDrawable();
+            GradientDrawable shape = new GradientDrawable();
             shape.setColor(background);
+            shape.setCornerRadius(Ui.dp(this, 10));
+            shape.setStroke(Ui.dp(this, 1),
+                    Theme.shade(background, Theme.isLight(background) ? 0.8f : 1.6f));
+            preview.setBackground(shape);
         }
-        shape.setCornerRadius(Ui.dp(this, 10));
-        int textBase = Store.MODE_GRADIENT.equals(mode)
-                ? Theme.blend(gradientStart, gradientEnd) : background;
-        shape.setStroke(Ui.dp(this, 1), Theme.shade(textBase, Theme.isLight(textBase) ? 0.8f : 1.6f));
-        preview.setBackground(shape);
+        int textBase = Store.MODE_GRADIENT.equals(mode) ? Gradient.blend(stops) : background;
 
         previewClock.setTextColor(Theme.primaryText(textBase));
         previewGreeting.setTextColor(Theme.secondaryText(textBase));
@@ -394,8 +399,7 @@ public class ThemeActivity extends Activity {
     private void refreshDots() {
         styleAll(backgroundDots, background);
         styleAll(accentDots, accent);
-        styleAll(gradientStartDots, gradientStart);
-        styleAll(gradientEndDots, gradientEnd);
+        refreshGradientDots();
     }
 
     private void styleAll(List<View> dots, int selectedColour) {
@@ -530,17 +534,70 @@ public class ThemeActivity extends Activity {
     private void buildGradient(LinearLayout root) {
         Ui.section(this, gradientPanel, "Gradient colours");
         gradientPicked = Ui.text(this, gradientPanel, "", Ui.MUTED, 12);
-        Ui.text(this, gradientPanel, "From", Ui.MUTED, 11);
-        buildGradientSwatches(gradientPanel, Theme.BACKGROUND_PRESETS, true);
-        Ui.text(this, gradientPanel, "To", Ui.MUTED, 11);
-        buildGradientSwatches(gradientPanel, Theme.ACCENT_PRESETS, false);
-        updateGradientPicked();
+        Ui.text(this, gradientPanel,
+                "Up to five colours in one gradient. Pick a stop, give it a colour and set where it "
+                        + "sits in percent; the angle sets which way the colours run.", Ui.MUTED, 11);
+
+        stopChipsRow = Ui.row(this, gradientPanel);
+        for (int i = 0; i < Gradient.MAX_STOPS; i++) {
+            final int index = i;
+            TextView chip = Ui.chip(this, stopChipsRow, "Stop " + (i + 1),
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            selectedStop = index;
+                            refreshGradientUi();
+                        }
+                    });
+            chip.setContentDescription("Gradient stop " + (i + 1));
+            stopChips.add(chip);
+        }
+
+        LinearLayout addRow = Ui.row(this, gradientPanel);
+        Ui.button(this, addRow, "Add colour", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                addStop();
+            }
+        });
+        Ui.button(this, addRow, "Remove colour", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                removeStop();
+            }
+        });
+
+        Ui.text(this, gradientPanel, "Colour for the selected stop", Ui.MUTED, 11);
+        buildPalette(gradientPanel, 0, 9);
+        buildPalette(gradientPanel, 9, Gradient.PALETTE.length);
+
+        positionLabel = Ui.text(this, gradientPanel, "", Ui.MUTED, 12);
+        LinearLayout positionRow = Ui.row(this, gradientPanel);
+        positionButton(positionRow, "−10%", -10);
+        positionButton(positionRow, "−5%", -5);
+        positionButton(positionRow, "+5%", 5);
+        positionButton(positionRow, "+10%", 10);
+
+        Ui.text(this, gradientPanel, "Direction", Ui.MUTED, 11);
+        LinearLayout angleRow = Ui.row(this, gradientPanel);
+        for (final int degrees : Gradient.ANGLES) {
+            TextView chip = Ui.chip(this, angleRow, degrees + "°", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    gradientAngle = degrees;
+                    refreshGradientUi();
+                }
+            });
+            chip.setContentDescription("Gradient at " + degrees + " degrees");
+            angleChips.add(chip);
+        }
+        refreshGradientUi();
     }
 
-    private void buildGradientSwatches(LinearLayout parent, String[] presets, final boolean start) {
+    private void buildPalette(LinearLayout parent, int from, int to) {
         LinearLayout dots = Ui.row(this, parent);
-        for (String preset : presets) {
-            final int colour = Theme.parse(preset, start ? gradientStart : gradientEnd);
+        for (int i = from; i < to; i++) {
+            final int colour = Gradient.parseColor(Gradient.PALETTE[i], Theme.DEFAULT_ACCENT);
             final View dot = new View(this);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     Ui.dp(this, 44), Ui.dp(this, 44));
@@ -548,37 +605,150 @@ public class ThemeActivity extends Activity {
             params.topMargin = Ui.dp(this, 6);
             dot.setLayoutParams(params);
             dot.setTag(colour);
-            dot.setContentDescription((start ? "Gradient start " : "Gradient end ") + Theme.hex(colour));
+            dot.setContentDescription("Gradient colour " + Gradient.hex(colour));
             dot.setFocusable(true);
             dot.setFocusableInTouchMode(true);
             dot.setClickable(true);
             dot.setOnFocusChangeListener(new View.OnFocusChangeListener() {
                 @Override
                 public void onFocusChange(View v, boolean hasFocus) {
-                    refreshDots();
+                    refreshGradientDots();
                 }
             });
             dot.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (start) {
-                        gradientStart = colour;
-                    } else {
-                        gradientEnd = colour;
-                    }
-                    updateGradientPicked();
-                    updatePreview();
+                    setStopColour(colour);
                 }
             });
             dots.addView(dot);
-            (start ? gradientStartDots : gradientEndDots).add(dot);
+            gradientPaletteDots.add(dot);
         }
     }
 
-    private void updateGradientPicked() {
+    private void positionButton(LinearLayout row, String label, final int delta) {
+        Ui.button(this, row, label, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                nudgeStop(delta);
+            }
+        });
+    }
+
+    private void setStopColour(int colour) {
+        if (stops.isEmpty()) {
+            return;
+        }
+        selectedStop = Gradient.clamp(selectedStop, 0, stops.size() - 1);
+        stops.set(selectedStop, stops.get(selectedStop).withColor(colour));
+        refreshGradientUi();
+        android.util.Log.i("DebloatTV", "theme: gradient stop " + (selectedStop + 1) + " = "
+                + Gradient.hex(colour));
+    }
+
+    /** Moves the selected stop inside the gap its neighbours leave, so the order never flips. */
+    private void nudgeStop(int delta) {
+        if (stops.isEmpty()) {
+            return;
+        }
+        selectedStop = Gradient.clamp(selectedStop, 0, stops.size() - 1);
+        int min = selectedStop == 0 ? 0 : stops.get(selectedStop - 1).position + 1;
+        int max = selectedStop == stops.size() - 1 ? 100 : stops.get(selectedStop + 1).position - 1;
+        int target = Gradient.clamp(stops.get(selectedStop).position + delta, min, Math.max(min, max));
+        if (selectedStop == 0) {
+            target = 0;
+        } else if (selectedStop == stops.size() - 1) {
+            target = 100;
+        }
+        if (target == stops.get(selectedStop).position) {
+            return;
+        }
+        stops.set(selectedStop, stops.get(selectedStop).withPosition(target));
+        refreshGradientUi();
+        android.util.Log.i("DebloatTV", "theme: gradient stop " + (selectedStop + 1)
+                + " at " + target + "%");
+    }
+
+    /** Inserts a colour in the widest gap, which is where a user usually wants a third stop. */
+    private void addStop() {
+        if (stops.size() >= Gradient.MAX_STOPS) {
+            Toast.makeText(this, "Five colours is the limit", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int best = 0;
+        int widest = -1;
+        for (int i = 0; i < stops.size() - 1; i++) {
+            int gap = stops.get(i + 1).position - stops.get(i).position;
+            if (gap > widest) {
+                widest = gap;
+                best = i;
+            }
+        }
+        int position = (stops.get(best).position + stops.get(best + 1).position) / 2;
+        int colour = Gradient.at(stops, position / 100f);
+        if (stops.get(best).color == colour && stops.get(best + 1).color == colour) {
+            colour = accent;
+        }
+        stops.add(best + 1, new Gradient.Stop(colour, position));
+        selectedStop = best + 1;
+        refreshGradientUi();
+    }
+
+    private void removeStop() {
+        if (stops.size() <= Gradient.MIN_STOPS) {
+            Toast.makeText(this, "A gradient needs two colours", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        selectedStop = Gradient.clamp(selectedStop, 0, stops.size() - 1);
+        stops.remove(selectedStop);
+        selectedStop = Gradient.clamp(selectedStop, 0, stops.size() - 1);
+        refreshGradientUi();
+    }
+
+    private void refreshGradientUi() {
+        selectedStop = Gradient.clamp(selectedStop, 0, Math.max(0, stops.size() - 1));
+        for (int i = 0; i < stopChips.size(); i++) {
+            TextView chip = stopChips.get(i);
+            boolean used = i < stops.size();
+            chip.setVisibility(used ? View.VISIBLE : View.GONE);
+            if (!used) {
+                continue;
+            }
+            chip.setText("Stop " + (i + 1) + " · " + stops.get(i).position + "%");
+            Ui.styleChip(chip, i == selectedStop);
+        }
         if (gradientPicked != null) {
-            gradientPicked.setText("From " + Theme.hex(gradientStart) + "  →  to "
-                    + Theme.hex(gradientEnd));
+            StringBuilder text = new StringBuilder();
+            text.append(stops.size()).append(stops.size() == 1 ? " colour" : " colours")
+                    .append("  ·  ").append(gradientAngle).append("°\n");
+            for (int i = 0; i < stops.size(); i++) {
+                if (i > 0) {
+                    text.append("  →  ");
+                }
+                text.append(Gradient.hex(stops.get(i).color)).append(' ')
+                        .append(stops.get(i).position).append('%');
+            }
+            gradientPicked.setText(text.toString());
+        }
+        if (positionLabel != null && !stops.isEmpty()) {
+            positionLabel.setText("Stop " + (selectedStop + 1) + " starts at "
+                    + stops.get(selectedStop).position + "% along the gradient");
+        }
+        for (TextView chip : angleChips) {
+            Ui.styleChip(chip, chip.getText().toString().equals(gradientAngle + "°"));
+        }
+        refreshGradientDots();
+        updatePreview();
+    }
+
+    private void refreshGradientDots() {
+        if (stops.isEmpty()) {
+            return;
+        }
+        int chosen = stops.get(Gradient.clamp(selectedStop, 0, stops.size() - 1)).color;
+        for (View dot : gradientPaletteDots) {
+            int colour = ((Integer) dot.getTag()).intValue();
+            styleDot(dot, colour, colour == chosen, dot.hasFocus());
         }
     }
 
@@ -1116,8 +1286,8 @@ public class ThemeActivity extends Activity {
         store.setName(nameField.getText().toString().trim());
         store.setBgColor(background);
         store.setAccentColor(accent);
-        store.setGradientStart(gradientStart);
-        store.setGradientEnd(gradientEnd);
+        store.setGradientStopsRaw(Gradient.format(stops));
+        store.setGradientAngle(gradientAngle);
         store.setWeatherIntervalMinutes(weatherInterval);
         store.setRotateMinutes(rotateMinutes);
         store.setRotateOrder(rotateOrder);
@@ -1125,7 +1295,7 @@ public class ThemeActivity extends Activity {
         store.setWallpaperMode(mode);
         android.util.Log.i("DebloatTV", "theme: saved mode=" + mode
                 + " background=" + Theme.hex(background) + " accent=" + Theme.hex(accent)
-                + " gradient=" + Theme.hex(gradientStart) + "->" + Theme.hex(gradientEnd)
+                + " gradient=" + Gradient.format(stops) + " at " + gradientAngle + "°"
                 + " weather every " + weatherInterval + " min"
                 + " rotate every " + rotateMinutes + " min " + rotateOrder
                 + " online " + onlineCategory);
@@ -1136,12 +1306,13 @@ public class ThemeActivity extends Activity {
     private void resetToDefaults(boolean announce) {
         background = Theme.DEFAULT_BACKGROUND;
         accent = Theme.DEFAULT_ACCENT;
-        gradientStart = Theme.DEFAULT_BACKGROUND;
-        gradientEnd = 0xFF1B2130;
+        stops = Gradient.defaults(Theme.DEFAULT_BACKGROUND, 0xFF1B2130);
+        gradientAngle = Gradient.DEFAULT_ANGLE;
+        selectedStop = 0;
         mode = Store.MODE_COLOUR;
         showHex(true, background);
         showHex(false, accent);
-        updateGradientPicked();
+        refreshGradientUi();
         styleModes();
         updateModeVisibility();
         updatePreview();

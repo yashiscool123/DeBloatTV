@@ -169,10 +169,12 @@ Modules
     no Home takeover) and disables those controls with an explanation instead of attempting them.
     Android TV / Google TV keep every feature.
   - Home theme: background colour, accent colour, wallpaper and name, with automatic light/dark
-    text contrast.
-  - Clean home: full-screen wallpaper, your name, a large clock and date, current weather from the
-    public IP, a row of your installed apps and quick actions. Registers for CATEGORY_HOME: Android TV
-    and Google TV offer it as the system Home; Fire OS 5 ignores third-party Home apps entirely.
+    text contrast. Gradients take 2-5 colours, each with its own percentage position, and eight
+    directions.
+  - Launcher: an Amazon-style left rail (Home / Apps / Tools, clock, weather, sinkhole state) and an
+    Apple-TV-style hero banner that follows focus through your apps, with the app shelf, an app grid
+    and the tools one press away. Registers for CATEGORY_HOME: Android TV and Google TV offer it as
+    the system Home; Fire OS 5 ignores third-party Home apps entirely.
   - Diagnostics: telemetry sinkhole state, shell access, real DNS answers for the telemetry domains,
     storage, memory and which catalog packages are installed.
   - Debloat & telemetry: package disabling via root/self-ADB (verified with pm list packages -d),

@@ -15,6 +15,7 @@ import com.debloattv.app.Catalog.Item;
 import java.io.File;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -77,6 +78,15 @@ public class DiagnosticsActivity extends Activity {
         Ui.section(this, root, "Catalog packages on this device");
         final TextView installed = Ui.text(this, root, "", Ui.MUTED, 12);
 
+        Ui.section(this, root, "Apps that may not run here");
+        Ui.text(this, root,
+                "Read from each app's own APK. A newer target Android is a warning, not a verdict — "
+                        + "but it is why File Manager Plus dies at launch here with NoSuchMethodError. "
+                        + "Native code for another CPU always fails (UnsatisfiedLinkError). Neither "
+                        + "is a storage problem.",
+                Ui.MUTED, 12);
+        final TextView compat = Ui.text(this, root, "Scanning installed apps…", Ui.TEXT, 13);
+
         log = Ui.log(this, root);
         log.setText("Press Run DNS checks to test resolution.");
 
@@ -88,10 +98,12 @@ public class DiagnosticsActivity extends Activity {
             @Override
             public void run() {
                 final String text = installedText();
+                final String problems = incompatibleText();
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         installed.setText(text);
+                        compat.setText(problems);
                     }
                 });
             }
@@ -124,9 +136,101 @@ public class DiagnosticsActivity extends Activity {
         text.append("Internal data: ").append(describe(Environment.getDataDirectory())).append('\n');
         File external = Environment.getExternalStorageDirectory();
         text.append("Shared storage: ").append(external.getAbsolutePath()).append('\n')
-                .append("  ").append(describe(external));
+                .append("  ").append(describe(external)).append('\n')
+                .append("  ").append(storageProbe(external));
         return text.toString();
     }
+
+    /**
+     * A free-space figure says nothing about whether the mount is usable. Writing and removing one
+     * small file is the cheapest honest check: a broken FUSE mount, a read-only remount or a wrong
+     * ownership shows up here as an error instead of as a file manager that "cannot open storage".
+     */
+    private String storageProbe(File external) {
+        if (!external.canRead()) {
+            return "Mount check: cannot read this path.";
+        }
+        File probe = new File(external, "DebloatTV/.probe");
+        try {
+            File folder = probe.getParentFile();
+            if (folder != null && !folder.exists() && !folder.mkdirs()) {
+                return "Mount check: cannot create " + folder.getName() + "/ on shared storage.";
+            }
+            java.io.FileOutputStream out = new java.io.FileOutputStream(probe);
+            try {
+                out.write('o');
+            } finally {
+                out.close();
+            }
+            boolean removed = probe.delete();
+            return removed
+                    ? "Mount check: readable, writable, removable."
+                    : "Mount check: write left a file that could not be removed (" + probe.getName() + ").";
+        } catch (Throwable problem) {
+            return "Mount check: read-only or refused — " + problem.getClass().getSimpleName()
+                    + (problem.getMessage() == null ? "" : ": " + problem.getMessage());
+        }
+    }
+
+    /**
+     * Installed third-party apps this firmware cannot actually run, with the reason. Read-only: it
+     * never disables or uninstalls anything.
+     */
+    private String incompatibleText() {
+        PackageManager pm = getPackageManager();
+        int deviceSdk = android.os.Build.VERSION.SDK_INT;
+        String[] deviceAbis = android.os.Build.SUPPORTED_ABIS;
+        List<String> findings = new ArrayList<String>();
+        int checked = 0;
+        List<PackageInfo> packages;
+        try {
+            packages = pm.getInstalledPackages(0);
+        } catch (Throwable problem) {
+            return "Could not list installed packages: " + problem.getMessage();
+        }
+        for (PackageInfo info : packages) {
+            if (info == null || info.applicationInfo == null) {
+                continue;
+            }
+            if ((info.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) {
+                continue;
+            }
+            if (getPackageName().equals(info.packageName)) {
+                continue;
+            }
+            checked++;
+            int target = info.applicationInfo.targetSdkVersion;
+            // Only open the APK when the cheap check passed: unzipping every package is wasteful.
+            String[] apkAbis = target > deviceSdk ? null : AppCompat.apkAbis(info.applicationInfo.sourceDir);
+            String reason = AppCompat.reason(target, deviceSdk, apkAbis, deviceAbis);
+            if (reason == null) {
+                continue;
+            }
+            String label;
+            try {
+                label = String.valueOf(pm.getApplicationLabel(info.applicationInfo));
+            } catch (Throwable unnamed) {
+                label = info.packageName;
+            }
+            findings.add(label + "  (" + info.packageName + ")\n  " + reason);
+        }
+        Collections.sort(findings);
+        if (findings.isEmpty()) {
+            return checked == 0
+                    ? "No third-party apps installed."
+                    : "All " + checked + " installed third-party apps are built for this Android version.";
+        }
+        StringBuilder text = new StringBuilder();
+        text.append(findings.size()).append(" of ").append(checked)
+                .append(" installed third-party apps are not built for this Android version:\n\n");
+        for (String finding : findings) {
+            text.append(finding).append("\n\n");
+        }
+        text.append("Nothing was changed and nothing was removed. An app that keeps closing is "
+                + "one of these: use a build made for Android 5.1, or a different app.");
+        return text.toString();
+    }
+
 
     private String describe(java.io.File path) {
         try {
