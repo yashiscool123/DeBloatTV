@@ -2,14 +2,14 @@
 setlocal EnableExtensions
 title DeBloatTV
 
-set "ROOT=%~dp0"
+set "ROOT=%~dp0..\"
 set "SCRIPT=%ROOT%scripts\debloattv.ps1"
 set "PS=powershell.exe"
 
 if not exist "%SCRIPT%" (
     echo.
     echo   [ERROR] Missing script: "%SCRIPT%"
-    echo   Keep the "scripts" folder next to DeBloatTV.bat.
+    echo   Keep scriptsDeBloatTV.bat inside a DeBloatTV checkout.
     echo.
     pause
     exit /b 1
