@@ -33,6 +33,10 @@ import java.util.List;
  */
 public class ThemeActivity extends Activity {
 
+    /** The system all-files screen (API 30+), and the older runtime-permission dialog. */
+    private static final int REQUEST_STORAGE = 12;
+    private static final int REQUEST_STORAGE_LEGACY = 11;
+
     private interface ColourTarget {
         int get();
 
@@ -101,6 +105,8 @@ public class ThemeActivity extends Activity {
     private TextView onlineStatus;
     private TextView bundledStatus;
     private LinearLayout suggestionsRow;
+    /** Set while a picker waits for the user to grant storage access. */
+    private Runnable pendingAfterAccess;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -280,6 +286,10 @@ public class ThemeActivity extends Activity {
                 updateModeVisibility();
                 updatePreview();
                 android.util.Log.i("DebloatTV", "theme: mode " + value);
+                if (Store.MODE_ROTATE.equals(value) && store.rotateFolder().length() == 0) {
+                    // An empty rotating folder paints nothing, so ask for one straight away.
+                    pickFolder(null);
+                }
             }
         });
         chip.setTag(value);
@@ -453,13 +463,13 @@ public class ThemeActivity extends Activity {
         bundledStatus = Ui.text(this, root, "", Ui.MUTED, 12);
         updateBundledStatus();
         LinearLayout row = Ui.row(this, root);
-        Ui.button(this, row, "Copy to Pictures", new View.OnClickListener() {
+        Ui.button(this, row, "Copy to Downloads", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 copyBundled();
             }
         });
-        Ui.button(this, row, "Use device Pictures folder", new View.OnClickListener() {
+        Ui.button(this, row, "Use wallpapers folder", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 usePicturesFolder();
@@ -478,20 +488,26 @@ public class ThemeActivity extends Activity {
             return;
         }
         int copied = BundledWallpapers.existingInPictures(this);
-        File dir = BundledWallpapers.picturesDir();
+        File dir = BundledWallpapers.picturesDir(this);
         bundledStatus.setText(bundled + " pictures inside the app · " + copied
-                + " already in " + (dir == null ? "Pictures" : dir.getAbsolutePath())
+                + " already in " + (dir == null ? "Download/" + Wallpapers.FOLDER
+                        : dir.getAbsolutePath())
                 + ". Copy them once, then they behave like any photo on the device.");
+        if (!Wallpapers.usingPublicFolder(this)
+                && Wallpapers.storageGranted(this)) {
+            bundledStatus.setText(bundledStatus.getText()
+                    + "\nDownload/" + Wallpapers.FOLDER + " is not writable on this firmware, so the "
+                    + "app's own folder is used instead.");
+        }
     }
 
     private void copyBundled() {
-        if (android.os.Build.VERSION.SDK_INT >= 23
-                && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 11);
-            return;
-        }
-        copyBundledNow();
+        ensureStorageAccess("Copying bundled wallpapers", new Runnable() {
+            @Override
+            public void run() {
+                copyBundledNow();
+            }
+        });
     }
 
     private void copyBundledNow() {
@@ -499,49 +515,154 @@ public class ThemeActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final int copied = BundledWallpapers.copyToPictures(ThemeActivity.this);
-                final File dir = BundledWallpapers.picturesDir();
+                final BundledWallpapers.Result result =
+                        BundledWallpapers.copyToPictures(ThemeActivity.this);
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         updateBundledStatus();
-                        if (copied < 0) {
+                        if (result.folder == null || (result.copied == 0 && result.failed > 0)) {
+                            String reason = result.problem == null || result.problem.length() == 0
+                                    ? Wallpapers.folderProblem(ThemeActivity.this) : result.problem;
                             Toast.makeText(ThemeActivity.this,
-                                    "The device refused access to Pictures; use a picture you already have",
+                                    "Could not copy the pictures: " + reason,
                                     Toast.LENGTH_LONG).show();
                             return;
                         }
-                        String where = dir == null ? "Pictures" : dir.getAbsolutePath();
+                        String where = result.folder.getAbsolutePath();
+                        String failed = result.failed > 0
+                                ? " (" + result.failed + " failed: " + result.problem + ")" : "";
                         Toast.makeText(ThemeActivity.this,
-                                copied == 0 ? "Already there: " + where
-                                        : copied + " picture(s) copied to " + where,
+                                (result.copied == 0 ? "Already there: " + where
+                                        : result.copied + " picture(s) copied to " + where) + failed,
                                 Toast.LENGTH_LONG).show();
-                        android.util.Log.i("DebloatTV", "wallpapers: copied " + copied + " -> " + where);
+                        android.util.Log.i("DebloatTV", "wallpapers: copied " + result.copied
+                                + ", failed " + result.failed + " -> " + where);
                     }
                 });
             }
         }, "dtv-copy-wallpapers").start();
     }
 
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == 11) {
-            if (results.length > 0
-                    && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                copyBundledNow();
-            } else {
-                Toast.makeText(this, "Storage permission is needed to write into Pictures",
-                        Toast.LENGTH_LONG).show();
-            }
+    // ---------------------------------------------------------------- storage access
+
+    /**
+     * Folder and picture pickers only work on shared storage. Android TV 11+ (Android TV 14 here)
+     * keeps every folder outside the app hidden until all-files access is granted, and a runtime
+     * READ_EXTERNAL_STORAGE grant does not replace it; Android 6-10 needs that runtime grant. Ask in
+     * the one system screen that actually grants it, then run what the user pressed instead of
+     * showing an empty folder list.
+     */
+    private void ensureStorageAccess(String what, Runnable then) {
+        if (Wallpapers.storageGranted(this)) {
+            then.run();
+            return;
+        }
+        pendingAfterAccess = then;
+        if (!openStorageSettings()) {
+            pendingAfterAccess = null;
+            Toast.makeText(this, what + " needs storage access.\n" + Wallpapers.storageProblem(this),
+                    Toast.LENGTH_LONG).show();
         }
     }
 
-    /** Points the rotation at Pictures/DebloatTV, so copied wallpapers are used immediately. */
+    /** Opens the system screen for all-files access (API 30+) or the runtime dialog (API 23-29). */
+    private boolean openStorageSettings() {
+        int sdk = android.os.Build.VERSION.SDK_INT;
+        if (sdk >= 30) {
+            try {
+                startActivityForResult(new android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        android.net.Uri.parse("package:" + getPackageName())), REQUEST_STORAGE);
+                android.util.Log.i("DebloatTV", "theme: storage access screen opened");
+                return true;
+            } catch (Exception perApp) {
+                android.util.Log.i("DebloatTV", "theme: no per-app all-files screen: " + perApp);
+            }
+            try {
+                startActivityForResult(new android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                        REQUEST_STORAGE);
+                return true;
+            } catch (Exception allApps) {
+                android.util.Log.i("DebloatTV", "theme: no all-files screen: " + allApps);
+            }
+            return false;
+        }
+        if (sdk >= 23) {
+            requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQUEST_STORAGE_LEGACY);
+            return true;
+        }
+        return false;
+    }
+
+    /** Runs the picker that was waiting for storage access, once it is really granted. */
+    private void runPendingAccess() {
+        if (pendingAfterAccess == null || !Wallpapers.storageGranted(this)) {
+            return;
+        }
+        Runnable next = pendingAfterAccess;
+        pendingAfterAccess = null;
+        android.util.Log.i("DebloatTV", "theme: storage access granted, continuing");
+        next.run();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Covers access granted outside this app (adb appops, a TV settings app) while it was open.
+        runPendingAccess();
+        updateWallpaperStatus();
+        updateRotateStatus();
+        updateBundledStatus();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode != REQUEST_STORAGE && requestCode != REQUEST_STORAGE_LEGACY) {
+            return;
+        }
+        if (Wallpapers.storageGranted(this)) {
+            runPendingAccess();
+        } else {
+            pendingAfterAccess = null;
+            Toast.makeText(this, "Storage access was not granted.\n"
+                    + Wallpapers.storageProblem(this), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_STORAGE) {
+            return;
+        }
+        if (Wallpapers.storageGranted(this)) {
+            Toast.makeText(this, "Storage access granted", Toast.LENGTH_SHORT).show();
+            runPendingAccess();
+        } else {
+            pendingAfterAccess = null;
+            Toast.makeText(this, "Storage access is still off.\n"
+                    + Wallpapers.storageProblem(this), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Points the rotation at Download/Wallpapers, so copied wallpapers are used immediately. */
     private void usePicturesFolder() {
-        File dir = BundledWallpapers.picturesDir();
+        ensureStorageAccess("Using the device Pictures folder", new Runnable() {
+            @Override
+            public void run() {
+                usePicturesFolderNow();
+            }
+        });
+    }
+
+    private void usePicturesFolderNow() {
+        File dir = BundledWallpapers.picturesDir(this);
         if (dir == null || Wallpapers.picturesIn(dir).isEmpty()) {
-            Toast.makeText(this, "Press Copy to Pictures first", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Press Copy to Downloads first", Toast.LENGTH_LONG).show();
             return;
         }
         store.setRotateFolder(dir.getAbsolutePath());
@@ -801,14 +922,29 @@ public class ThemeActivity extends Activity {
     }
 
     private void updateWallpaperStatus() {
+        if (wallpaperStatus == null) {
+            return;
+        }
         String path = store.wallpaperPath();
+        String problem = Wallpapers.storageProblem(this);
         wallpaperStatus.setText(path.length() == 0
-                ? "No picture chosen yet: pick one from Pictures, Download or DCIM."
+                ? (problem.length() == 0
+                        ? "No picture chosen yet: pick one from Pictures, Download or DCIM."
+                        : "No picture chosen yet. " + problem)
                 : "Picture: " + new File(path).getName()
                 + "  ·  shown behind a scrim in your background colour");
     }
 
     private void chooseWallpaper() {
+        ensureStorageAccess("Choosing a picture", new Runnable() {
+            @Override
+            public void run() {
+                chooseWallpaperNow();
+            }
+        });
+    }
+
+    private void chooseWallpaperNow() {
         final List<File> images = Wallpapers.scan(this);
         if (images.isEmpty()) {
             Toast.makeText(this, "No pictures found in Pictures, Download or DCIM",
@@ -907,23 +1043,50 @@ public class ThemeActivity extends Activity {
     }
 
     private void updateRotateStatus() {
+        if (rotateStatus == null) {
+            return;
+        }
         String folder = store.rotateFolder();
         int count = folder.length() == 0 ? 0 : Wallpapers.picturesIn(new File(folder)).size();
-        rotateStatus.setText(folder.length() == 0
+        String text = folder.length() == 0
                 ? "No folder chosen. Pick a folder with pictures; this option changes the home "
                 + "background on its own."
                 : count + " picture(s) in " + folder + " · " + rotateOrder
-                + " · every " + intervalLabel(rotateMinutes));
+                + " · every " + intervalLabel(rotateMinutes);
+        String problem = Wallpapers.storageProblem(this);
+        if (problem.length() > 0) {
+            text = "Storage access is off. " + problem + "\n\n" + text;
+        }
+        rotateStatus.setText(text);
     }
 
-    private void pickFolder(File dir) {
-        final List<File> folders = new ArrayList<File>();
+    private void pickFolder(final File dir) {
+        ensureStorageAccess("Choosing a folder", new Runnable() {
+            @Override
+            public void run() {
+                pickFolderNow(dir);
+            }
+        });
+    }
+
+    /**
+     * Storage volumes, then folder-by-folder navigation. A folder the firmware will not list is
+     * reported with the reason and a button to the storage screen, never as an empty list.
+     */
+    private void pickFolderNow(final File dir) {
+        if (dir == null || !dir.isDirectory()) {
+            showVolumes();
+            return;
+        }
         File[] children = dir.listFiles();
-        if (children != null) {
-            for (File child : children) {
-                if (child.isDirectory() && !child.getName().startsWith(".")) {
-                    folders.add(child);
-                }
+        if (children == null) {
+            showUnreadable(dir);
+            return;
+        }
+        final List<File> folders = new ArrayList<File>();
+        for (File child : children) {
+            if (child.isDirectory() && !child.getName().startsWith(".")) {
+                folders.add(child);
             }
         }
         Collections.sort(folders, new Comparator<File>() {
@@ -963,16 +1126,71 @@ public class ThemeActivity extends Activity {
                             return;
                         }
                         if (which == 1) {
-                            File parent = dir.getParentFile();
-                            if (parent != null) {
-                                pickFolder(parent);
+                            if (Wallpapers.isVolume(ThemeActivity.this, dir)) {
+                                showVolumes();
+                            } else {
+                                pickFolderNow(dir.getParentFile());
                             }
                             return;
                         }
-                        pickFolder(folders.get(which - 2));
+                        pickFolderNow(folders.get(which - 2));
                     }
                 })
                 .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Internal storage, memory cards and USB drives, so a folder outside the home volume is reachable. */
+    private void showVolumes() {
+        final List<File> volumes = Wallpapers.volumes(this);
+        if (volumes.isEmpty()) {
+            String problem = Wallpapers.storageProblem(this);
+            Toast.makeText(this, problem.length() == 0
+                    ? "No storage volume is mounted"
+                    : "No folder is readable. " + problem, Toast.LENGTH_LONG).show();
+            return;
+        }
+        final File primary = android.os.Environment.getExternalStorageDirectory();
+        String[] labels = new String[volumes.size()];
+        for (int i = 0; i < volumes.size(); i++) {
+            File volume = volumes.get(i);
+            labels[i] = (volume.getAbsolutePath().equals(primary.getAbsolutePath())
+                    ? "Internal storage  ·  " : "Removable storage  ·  ")
+                    + volume.getAbsolutePath();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Where are the pictures?")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        pickFolderNow(volumes.get(which));
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** A folder whose contents the firmware would not list; say why and offer the fix. */
+    private void showUnreadable(final File dir) {
+        String problem = Wallpapers.storageProblem(this);
+        new AlertDialog.Builder(this)
+                .setTitle("This folder cannot be read")
+                .setMessage(dir.getAbsolutePath() + "\n\n" + (problem.length() == 0
+                        ? "The firmware returned no listing for it."
+                        : problem))
+                .setPositiveButton("Storage access", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        openStorageSettings();
+                    }
+                })
+                .setNeutralButton("Volumes", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        showVolumes();
+                    }
+                })
+                .setNegativeButton("Close", null)
                 .show();
     }
 

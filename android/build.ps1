@@ -194,8 +194,16 @@ Modules
   - Theme profiles: save the current look, apply another, and export or import it as one .dtvtheme
     package (settings plus the wallpaper picture) through /sdcard/DebloatTV/themes. Ships with the
     Current theme and a Milky Glass profile (white glass on a black wallpaper).
+  - Wallpaper folders: the app keeps its pictures in Download/Wallpapers instead of a hidden app
+    folder, the picture picker and the rotation-folder picker ask for the access this firmware
+    really needs (all-files access on Android TV 11+, the storage permission on Android 6-10),
+    browse internal storage, memory cards and USB drives, name the folder the firmware refuses to
+    list instead of showing an empty list, and quote the OS error when a copy fails.
   - Diagnostics: telemetry sinkhole state, shell access, real DNS answers for the telemetry domains,
-    storage, memory and which catalog packages are installed.
+    storage, memory and which catalog packages are installed. Shell access is root first, else a
+    loopback-only ADB client: the socket's source address is bound to 127.0.0.1, the TV's LAN
+    address is never dialled, a failed attempt closes its socket, and Fire OS's block on
+    device-originated ADB is reported as that block instead of a bare timeout.
   - Debloat & telemetry: package disabling via root/self-ADB (verified with pm list packages -d),
     plus a rootless DNS sinkhole that blocks telemetry and ad domains for every app.
   - Speedup & storage: clear log buffers, stop background apps, disable/restore animations,

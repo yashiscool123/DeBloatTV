@@ -3,12 +3,13 @@
     Start, stop, deploy and uninstall DeBloatTV on Windows.
 
 .DESCRIPTION
-    Called by DeBloatTV.bat. Everything is per-user: files live in
+    Called by scripts\DeBloatTV.bat (and the one-click Start.bat / Stop.bat /
+    Install.bat / Uninstall.bat beside it). Everything is per-user: files live in
     %LOCALAPPDATA%\DeBloatTV, shortcuts in the user's Start Menu and Desktop,
     and the uninstall entry under HKCU. No administrator rights are needed.
 
 .PARAMETER Action
-    start | stop | deploy | uninstall | status
+    start | stop | deploy | install | uninstall | tv-install | tv-uninstall | status
 
 .PARAMETER InstallDir
     Install/runtime folder. Defaults to %LOCALAPPDATA%\DeBloatTV.
@@ -22,7 +23,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('start', 'stop', 'deploy', 'uninstall', 'status')]
+    [ValidateSet('start', 'stop', 'deploy', 'install', 'uninstall', 'tv-install', 'tv-uninstall', 'status')]
     [string]$Action = 'status',
 
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'DeBloatTV'),
@@ -88,6 +89,19 @@ function Find-Bun {
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
     }
+
+    # Bun bundled inside an installed desktop app: <install>\resources\bun\bun.exe. Freebuff
+    # Desktop ships one, and a double-clicked .bat does not inherit the FREEBUFF_BUN variable that
+    # the app sets for its own terminals, so the user does not have to install Bun separately.
+    $roots = @((Join-Path $env:LOCALAPPDATA 'Programs'), $env:ProgramFiles, ${env:ProgramFiles(x86)})
+    foreach ($root in $roots) {
+        if (-not $root -or -not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($app in (Get-ChildItem -Path $root -Directory -ErrorAction SilentlyContinue)) {
+            $path = Join-Path $app.FullName 'resources\bun\bun.exe'
+            if (Test-Path -LiteralPath $path) { return $path }
+        }
+    }
+
     return $null
 }
 
@@ -154,7 +168,8 @@ function Get-PortOwners([int]$Port) {
 function Start-App {
     $bun = Find-Bun
     if (-not $bun) {
-        throw 'Bun is not installed. Install it with: powershell -c "irm bun.sh/install.ps1 | iex" then reopen the terminal and try again.'
+        throw ('Bun is not installed. Install it with: powershell -c "irm bun.sh/install.ps1 | iex" then reopen the terminal and try again.' +
+            ' A desktop app that bundles Bun (Freebuff Desktop) is also used automatically when it is present.')
     }
 
     $port = Get-AppPort
@@ -168,7 +183,7 @@ function Start-App {
 
     $serverFile = Join-Path $SourceDir 'src\server.ts'
     if (-not (Test-Path -LiteralPath $serverFile)) {
-        throw "Cannot find $serverFile. Run DeBloatTV.bat from the folder that contains src\ and public\."
+        throw "Cannot find $serverFile. Run scripts\DeBloatTV.bat from a checkout that contains src\ and public\."
     }
 
     New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
@@ -274,7 +289,8 @@ function Install-AppFiles {
 
     New-Item -ItemType Directory -Force -Path $DeployedAppDir | Out-Null
 
-    foreach ($item in @('package.json', 'src', 'public', 'scripts', 'DeBloatTV.bat', 'README.md')) {
+    # DeBloatTV.bat lives in scripts\, so the folder copy already carries it.
+    foreach ($item in @('package.json', 'src', 'public', 'scripts', 'README.md')) {
         $source = Join-Path $SourceDir $item
         if (-not (Test-Path -LiteralPath $source)) { continue }
 
@@ -287,7 +303,7 @@ function Install-AppFiles {
 function New-AppShortcut([string]$Path) {
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($Path)
-    $shortcut.TargetPath = Join-Path $DeployedAppDir 'DeBloatTV.bat'
+    $shortcut.TargetPath = Join-Path $DeployedAppDir 'scripts\DeBloatTV.bat'
     $shortcut.Arguments = 'start'
     $shortcut.WorkingDirectory = $DeployedAppDir
     $shortcut.Description = 'DeBloatTV - find and connect ADB devices'
@@ -302,7 +318,7 @@ function Set-UninstallEntry([string]$Version) {
     Set-ItemProperty -Path $UninstallKey -Name 'Publisher' -Value $AppName
     Set-ItemProperty -Path $UninstallKey -Name 'InstallLocation' -Value $InstallDir
     Set-ItemProperty -Path $UninstallKey -Name 'DisplayIcon' -Value "$env:SystemRoot\System32\shell32.dll,17"
-    Set-ItemProperty -Path $UninstallKey -Name 'UninstallString' -Value ('"' + (Join-Path $DeployedAppDir 'DeBloatTV.bat') + '" uninstall')
+    Set-ItemProperty -Path $UninstallKey -Name 'UninstallString' -Value ('"' + (Join-Path $DeployedAppDir 'scripts\DeBloatTV.bat') + '" uninstall')
     New-ItemProperty -Path $UninstallKey -Name 'NoModify' -Value 1 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $UninstallKey -Name 'NoRepair' -Value 1 -PropertyType DWord -Force | Out-Null
 }
@@ -345,7 +361,73 @@ function Deploy-App {
     }
 
     Write-Ok "$AppName $version deployed."
-    Write-Step "Start it with `"$(Join-Path $DeployedAppDir 'DeBloatTV.bat')`" start, or the new shortcut."
+    Write-Step "Start it with `"$(Join-Path $DeployedAppDir 'scripts\DeBloatTV.bat')`" start, or the new shortcut."
+}
+
+# --------------------------------------------------------------------------
+# the TV app (adb)
+# --------------------------------------------------------------------------
+
+function Get-TvDevices {
+    $adb = Find-Adb
+    if (-not $adb) { return @() }
+
+    $lines = & $adb devices 2>$null
+    $found = @()
+    foreach ($line in ($lines | Select-Object -Skip 1)) {
+        if ($line -match '^(\S+)\s+device$') { $found += $Matches[1] }
+    }
+    return $found
+}
+
+function Install-TvApp {
+    $adb = Find-Adb
+    if (-not $adb) {
+        Write-Warn 'adb: not found, so the TV app was not installed. Install Android platform-tools or set ADB_PATH.'
+        return
+    }
+
+    $devices = @(Get-TvDevices)
+    if ($devices.Count -eq 0) {
+        Write-Warn 'No TV is attached over adb, so the TV app was not installed. Run "adb connect <tv-ip>:5555" and try scripts\Install.bat again.'
+        return
+    }
+
+    $distDir = Join-Path $SourceDir 'android\dist'
+    $apk = Get-ChildItem -Path $distDir -Filter 'DebloatTV-*-universal.apk' -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $apk) {
+        Write-Warn "No built APK in $distDir. Build one first: powershell -File android\build.ps1 -Release -Version X.Y.Z -VersionCode N"
+        return
+    }
+
+    foreach ($device in $devices) {
+        Write-Step "Installing $($apk.Name) on $device"
+        & $adb -s $device install -r $apk.FullName
+        if ($LASTEXITCODE -eq 0) { Write-Ok "Installed on $device" }
+        else { Write-Bad "Install failed on $device (adb exit $LASTEXITCODE)" }
+    }
+}
+
+function Uninstall-TvApp {
+    $adb = Find-Adb
+    if (-not $adb) {
+        Write-Warn 'adb: not found, so the TV app was left installed. Install Android platform-tools or set ADB_PATH.'
+        return
+    }
+
+    $devices = @(Get-TvDevices)
+    if ($devices.Count -eq 0) {
+        Write-Warn 'No TV is attached over adb, so the TV app was left installed.'
+        return
+    }
+
+    foreach ($device in $devices) {
+        Write-Step "Removing com.debloattv.app from $device"
+        & $adb -s $device uninstall com.debloattv.app
+        if ($LASTEXITCODE -eq 0) { Write-Ok "Removed from $device" }
+        else { Write-Warn "Nothing to remove on $device, or the firmware refused (adb exit $LASTEXITCODE)" }
+    }
 }
 
 # --------------------------------------------------------------------------
@@ -423,11 +505,14 @@ function Show-Status {
 
 try {
     switch ($Action) {
-        'start'     { Start-App }
-        'stop'      { Stop-App }
-        'deploy'    { Deploy-App }
-        'uninstall' { Uninstall-App }
-        default     { Show-Status }
+        'start'        { Start-App }
+        'stop'         { Stop-App }
+        'deploy'       { Deploy-App }
+        'install'      { Deploy-App; Install-TvApp }
+        'uninstall'    { Uninstall-TvApp; Uninstall-App }
+        'tv-install'   { Install-TvApp }
+        'tv-uninstall' { Uninstall-TvApp }
+        default        { Show-Status }
     }
 } catch {
     Write-Host ''

@@ -12,17 +12,28 @@ import java.util.List;
  *
  * Two back ends, tried in order:
  *  1. root (su -c) when the box is rooted;
- *  2. the device's own adbd - the same uid 2000 as `adb shell`, after the user accepts the
- *     "Allow USB debugging?" prompt once. Some Fire OS builds refuse a 127.0.0.1 peer, so the
- *     device's own Wi-Fi address is tried as well.
+ *  2. the device's own adbd on 127.0.0.1:5555 - the same uid 2000 as `adb shell`, reached without a
+ *     cable. That path is enforced local: the socket's source address is bound to 127.0.0.1, no LAN
+ *     address is ever dialled, and a failure is remembered for ten minutes. Amazon's Fire OS refuses
+ *     ADB connections that start on the device itself (CVE-2024-27350): adbd accepts the TCP
+ *     connection and never answers, and the unaccepted sockets can wedge adbd for the PC too. So a
+ *     refusal is reported once, precisely, and adbd is left alone instead of being probed again.
  */
 public final class Shell {
+
+    /** How long a failed local probe is remembered; re-probing a refused socket is what wedges adbd. */
+    private static final long REFUSAL_BACKOFF_MS = 10 * 60 * 1000L;
+    private static final int ROOT_TIMEOUT_MS = 4000;
+    private static final int PROBE_TIMEOUT_MS = 4000;
 
     public final boolean root;
     public final boolean adb;
     public final String error;
 
     private final Adb adbClient;
+
+    private static long refusedAt;
+    private static String refusal;
 
     private Shell(boolean root, boolean adb, Adb client, String error) {
         this.root = root;
@@ -35,13 +46,17 @@ public final class Shell {
         return open(context, log, adbPort, false);
     }
 
-    public static Shell open(Context context, Adb.Log log, int adbPort, boolean loopbackOnly) {
+    /**
+     * @param force probe even when the local path failed recently (the user pressed Reconnect or
+     *              Run); otherwise the cached refusal is returned without touching the network
+     */
+    public static Shell open(Context context, Adb.Log log, int adbPort, boolean force) {
         android.util.Log.i("DebloatTV", "shell: trying root");
         log.line("Checking root…");
 
         // 1. root
         try {
-            String id = exec(new String[]{"su", "-c", "id"}, 4000);
+            String id = exec(new String[]{"su", "-c", "id"}, ROOT_TIMEOUT_MS);
             if (id != null && id.contains("uid=0")) {
                 log.line("Access: root (su)");
                 return new Shell(true, false, null, null);
@@ -49,15 +64,33 @@ public final class Shell {
         } catch (Exception ignored) {
         }
 
-        // 2. the device's own adbd
+        // 1b. a remembered refusal: opening the same dead socket again is what wedges adbd.
+        if (force) {
+            refusedAt = 0;
+            refusal = null;
+        } else if (refusedAt != 0
+                && System.currentTimeMillis() - refusedAt < REFUSAL_BACKOFF_MS) {
+            long seconds = Math.max(1L, (System.currentTimeMillis() - refusedAt) / 1000L);
+            log.line("ADB: skipped, local access failed " + seconds + " s ago");
+            return new Shell(false, false, null, refusal);
+        }
+
+        // 2. the device's own adbd, loopback only
         StringBuilder errors = new StringBuilder();
+        boolean silentAdbd = false;
         try {
             Keys keys = Keys.loadOrCreate(context);
             for (String host : candidates()) {
                 log.line("Trying ADB on " + host + ":" + adbPort + "…");
                 try {
                     Adb client = Adb.open(host, adbPort, keys.privateKey(), keys.publicKey(), log);
-                    String probe = client.shell("echo debloattv-ready", 12000);
+                    String probe;
+                    try {
+                        probe = client.shell("echo debloattv-ready", PROBE_TIMEOUT_MS);
+                    } catch (Exception probeFailure) {
+                        client.close();
+                        throw probeFailure;
+                    }
                     if (probe != null && probe.contains("debloattv-ready")) {
                         log.line("Access: adb shell via " + host);
                         return new Shell(false, true, client, null);
@@ -68,24 +101,39 @@ public final class Shell {
                     String message = e.getMessage() == null ? e.toString() : e.getMessage();
                     log.line("ADB " + host + ": " + message);
                     errors.append(host).append(": ").append(message).append("; ");
+                    if (message.contains("sent no ADB packet")) {
+                        silentAdbd = true;
+                    }
                 }
             }
         } catch (Exception e) {
-            errors.append("key: ").append(e.getMessage());
+            String message = e.getMessage() == null ? e.toString() : e.getMessage();
+            log.line("ADB key: " + message);
+            errors.append("key: ").append(message);
         }
 
-        return new Shell(false, false, null,
-                "No privileged access. " + (errors.length() == 0 ? "" : errors.toString()));
+        String text = "No privileged access. " + errors;
+        if (silentAdbd) {
+            refusedAt = System.currentTimeMillis();
+            refusal = text
+                    + "\nThe TV's adbd accepted the connection and then said nothing. Amazon's Fire OS"
+                    + " blocks ADB connections that start on the device itself (CVE-2024-27350), so the"
+                    + " app cannot get a shell here; root or a PC's adb is the only path. Not retried for"
+                    + " 10 minutes so adbd is left alone.";
+            android.util.Log.i("DebloatTV",
+                    "shell: local adb refused (device-originated connections blocked)");
+            return new Shell(false, false, null, refusal);
+        }
+        return new Shell(false, false, null, text);
     }
 
     /**
-     * Loopback only. A Fire OS 5 adbd never accepts a connection that comes from the device itself
-     * (it stays unaccepted and piles up in the listen queue, which then wedges adbd for the PC too),
-     * so the device's own LAN address is deliberately not tried.
+     * Loopback only. The TV's own LAN address is blocked by the same check and its half-open socket
+     * wedges adbd for the PC, so it is deliberately never a candidate.
      */
     private static List<String> candidates() {
         List<String> hosts = new ArrayList<String>();
-        hosts.add("127.0.0.1");
+        hosts.add(Adb.LOCAL_HOST);
         return hosts;
     }
 

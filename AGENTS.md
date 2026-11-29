@@ -41,8 +41,12 @@ Verified on that device:
   `adb shell pm grant com.debloattv.app ...`.
 - The device's own adbd refuses connections that originate on the device: loopback connects are
   dropped, and unaccepted sockets pile up in the listen queue and can wedge adbd for the PC too.
-  Therefore the app probes **127.0.0.1 only**, once, with short timeouts, and caches the failure.
-  Never re-add the device's own LAN address as a candidate.
+  This is Amazon's own block, CVE-2024-27350 (see AFTVnews, February 2024). Confirmed on the AFTT:
+  from the TV, both `127.0.0.1:5555` and `192.168.1.27:5555` accept TCP and return zero bytes, while
+  the PC's session on the same listener works.
+  Therefore the app probes **127.0.0.1 only**, once, with short timeouts, closes the socket on every
+  failure, and caches the refusal (60 s in `Access`, 10 min in `Shell`). Never re-add the device's
+  own LAN address as a candidate.
 - A VPN without a default route is never used as the resolver. The DNS blocker works by routing the
   physical network's IPv4 DNS servers (`1.1.1.1`, `8.8.8.8`, `1.0.0.1` here) into the tunnel as
   `/32` routes, and must run as a **foreground service** or Fire TV reaps it.
@@ -67,7 +71,8 @@ with `pm list packages -d`.
 
 - The blocker must come back after a reboot when the user left it on (`BootReceiver` +
   `Store.blockingEnabled()`), and must survive process death (foreground service).
-- The ADB probe must fail fast (~8 s total), never hang a screen, and never spam adbd.
+- The ADB probe must fail fast (~8 s total), never hang a screen, never spam adbd, and close its
+  socket on every failure — a leaked half-open socket is what wedges adbd.
 - On a refused connection, report the firmware error verbatim, then offer the path that works.
 - Deleting a file: try `File.delete()` first, then `rm -rf` through the shell; verify the file is
   actually gone before counting it as reclaimed.
@@ -393,14 +398,21 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
 - A build run without `Wallpapers/` still succeeds and produces an app with no bundled pictures;
   `BundledWallpapers.count()` returns 0 and the theme screen says so. Never make the build depend on
   those files.
-- `BundledWallpapers.copyToPictures()` writes to `Pictures/DebloatTV` (a subfolder, so the owner's
-  photos are never touched), skips files already present at the same size, and rescans the folder
-  with `MediaScannerConnection` so the Fire TV gallery sees them. It returns -1 when shared storage
-  is refused; the UI reports that instead of pretending it worked.
-- `Wallpapers.scan()` includes `Pictures/DebloatTV` so copied samples show up in the "Choose
+- `Wallpapers.folder(context)` is the single owner of the path (since 1.13.3): the public
+  `Download/Wallpapers` when it is writable, otherwise the app-specific external folder. Never write
+  wallpapers straight to `getFilesDir()`, `getExternalFilesDir()` or `Pictures/` from an Activity —
+  the owner asked for pictures to be visible in Download, and `Android/data` is the last resort only.
+- `BundledWallpapers.copyToPictures()` copies into that folder, skips files already present at the
+  same size, and rescans it with `MediaScannerConnection` so the TV gallery sees them. It returns a
+  `Result` (copied, failed, folder, first OS error) — quote `problem`, because "storage permission"
+  was wrong for every failure that was not a permission (a read-only mount, a full volume, a
+  missing provider).
+- `Wallpapers.scan()` includes that folder per volume so copied samples show up in the "Choose
   picture…" dialog, and `Wallpapers.picturesIn()` (used by rotation) already walks subfolders.
-- "Use device Pictures folder" sets `Store.rotateFolder()` to `Pictures/DebloatTV` and switches the
-  mode to `rotate` in one action; that is the intended path for using the device's own pictures.
+- "Use wallpapers folder" sets `Store.rotateFolder()` to it and switches the mode to `rotate` in one
+  action; that is the intended path for using the device's own pictures.
+- Online wallpapers download into the same folder; thumbnails stay in the app cache through
+  `Wallpapers.downloadCached`, so six 1 MB thumbnails never appear in the owner's Download folder.
 - Verify packaging without a device: `unzip -l android/dist/DebloatTV-<v>-universal.apk | grep
   assets/wallpapers` and `cmp` each extracted entry against the source picture. A 16 MB APK is
   expected once the 9 sample pictures are inside.
@@ -655,3 +667,54 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
 - Both settings travel in a theme profile (`opacity=`, `scrim=`), so an imported `.dtvtheme` carries
   the same transparency as the exported one. Older profiles without the keys default to 100% and
   scrim on.
+
+## 34. Shared-storage access for the wallpaper pickers (1.13.2)
+
+- Symptom that started this: on Android TV 14 and on Fire OS 5.1.1 the picture and rotation-folder
+  pickers could not use a folder even after the storage permission was granted. The manifest had
+  declared `MANAGE_EXTERNAL_STORAGE` since 1.5.0, but nothing ever asked for it, so on API 30+ every
+  `File.listFiles()` outside the app's own directory returned null and the dialog looked empty.
+- `Wallpapers.storageGranted(context)` is the single check: `Environment.isExternalStorageManager()`
+  on API 30+, the runtime READ_EXTERNAL_STORAGE grant on API 23-29, true on API 21-22 (install-time
+  permission). `Wallpapers.storageProblem(context)` is the one message, quoted in the UI verbatim.
+  Do not add a second storage predicate in an Activity.
+- `ThemeActivity.ensureStorageAccess(...)` opens `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`, then
+  `ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION`, then the runtime dialog, remembers the action in
+  `pendingAfterAccess` and runs it from `onActivityResult`/`onRequestPermissionsResult`/`onResume`
+  once access is real. The `...Now` methods do the work and never re-ask, which is what stops a
+  grant-then-back-out loop.
+- `Wallpapers.volumes(context)` lists internal storage first, then parents of `getExternalFilesDirs`
+  and readable mounts under `/storage` and `/mnt`, skipping `emulated`, `self`, `shell`, `secure`,
+  `asec`, `obb`, `media_rw`, `runtime`, `user`, `expand`. The picker starts there (`pickFolder(null)`)
+  and `.. up` from a volume root returns to the volume list instead of `/`.
+- A null `listFiles()` is reported by `showUnreadable(...)` with the path, the reason and a button to
+  the storage screen. Never render it as "No pictures in this folder".
+- Choosing *Rotating folder* with no folder stored opens the picker at once; an empty folder paints
+  nothing, which is indistinguishable from a broken wallpaper otherwise.
+- Not verified on hardware: the AFTT's adbd was `offline` when this shipped, so the build and the
+  host-side compile are the only checks. Verify on a device with a picture in `/sdcard/Pictures`, a
+  folder on a USB drive, and (Android TV) the system screen actually flipping
+  `appops get com.debloattv.app MANAGE_EXTERNAL_STORAGE` to `allow`.
+- `Copy to Downloads` failing on both the AFTT (API 22) and Android TV 14 is why the copy path now
+  reports the raw error and why the default folder moved to `Download/Wallpapers`: a write that the
+  firmware refuses can no longer be mistaken for a missing permission.
+
+## 35. One-click batch files (1.13.3)
+
+- Every `.bat` lives in `scripts\` next to `debloattv.ps1`; the repository root holds none.
+  `DeBloatTV.bat` (the menu) and the one-action `Start.bat`, `Stop.bat`, `Install.bat`,
+  `Uninstall.bat` all compute `ROOT` as `%~dp0..\`, so they work both in a checkout and in the
+  deployed `app\scripts\` copy. A batch file moved anywhere else must recompute `ROOT`.
+- The four one-action files are wrappers around `scripts/debloattv.ps1`. They are not a second
+  implementation: change the PowerShell script, not the batch files.
+- `Install.bat` runs `-Action install` (deploy the desktop tool for this user, then `adb install -r`
+  the newest `android/dist/DebloatTV-*-universal.apk` on every attached device). `Uninstall.bat`
+  runs `-Action uninstall` (remove the TV app when a device is attached, then the local install),
+  and it asks for a typed `Y` first because it removes things.
+- Missing adb or no attached device is a warning, never a failed install: the desktop half still
+  deploys. `-Action tv-install` / `tv-uninstall` do the TV half alone.
+- These files must stay CRLF, or `cmd.exe` mis-parses `goto` targets and `set /p` prompts.
+- `DeBloatTV.bat` keeps the full menu; do not point it at the new actions and leave the old ones
+  broken. Deploy copies all of `scripts\`, and the shortcuts and uninstall entry target
+  `app\scripts\DeBloatTV.bat`, so moving a batch file means updating those paths in
+  `debloattv.ps1` too.

@@ -25,7 +25,8 @@ public final class Access {
         if (!force && shell != null && System.currentTimeMillis() - lastFailure < RETRY_AFTER_MS) {
             return shell;
         }
-        shell = Shell.open(context, log, 5555);
+        // force means the user pressed Reconnect/Run: forget the remembered refusal and probe again.
+        shell = Shell.open(context, log, 5555, force);
         if (!shell.available()) {
             lastFailure = System.currentTimeMillis();
         }

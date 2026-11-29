@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- Android 13+ media read, asked for when all-files access is refused. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <!-- Granted once from a computer with pm grant; used by the Speedup module. -->
     <uses-permission android:name="android.permission.READ_LOGS" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />

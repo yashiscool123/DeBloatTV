@@ -21,8 +21,23 @@ import java.util.Locale;
 public final class BundledWallpapers {
 
     public static final String ASSET_DIR = "wallpapers";
-    /** Subfolder under Pictures so the copied samples never mix with the owner's photos. */
-    public static final String FOLDER = "DebloatTV";
+    /** The app's own wallpaper folder, Download/Wallpapers; see {@link Wallpapers#folder}. */
+    public static final String FOLDER = Wallpapers.FOLDER;
+
+    /** What a copy run achieved: where it wrote, how many pictures, and why it failed. */
+    public static final class Result {
+        public final int copied;
+        public final int failed;
+        public final File folder;
+        public final String problem;
+
+        Result(int copied, int failed, File folder, String problem) {
+            this.copied = copied;
+            this.failed = failed;
+            this.folder = folder;
+            this.problem = problem;
+        }
+    }
 
     private static final String TAG = "DebloatTV";
 
@@ -53,30 +68,24 @@ public final class BundledWallpapers {
         return names(context).size();
     }
 
-    /** Pictures/DebloatTV on shared storage, created on demand; null when it cannot be made. */
-    public static File picturesDir() {
-        try {
-            File pictures = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
-            File target = new File(pictures, FOLDER);
-            if (target.exists() || target.mkdirs()) {
-                return target;
-            }
-        } catch (Throwable problem) {
-            Log.i(TAG, "bundled wallpapers: pictures folder " + problem);
-        }
-        return null;
+    /** The app's wallpaper folder (Download/Wallpapers), created on demand; null when unwritable. */
+    public static File picturesDir(Context context) {
+        return Wallpapers.folder(context);
     }
 
     /**
-     * Copies every bundled picture into Pictures/DebloatTV, skipping files that already exist with
-     * the same size. Returns the number copied, or -1 when the shared folder is not writable.
+     * Copies every bundled picture into the app's wallpaper folder, skipping files that already
+     * exist with the same size. The {@link Result} carries the folder and the first real error, so
+     * the screen can quote the OS instead of blaming a permission that is not the problem.
      */
-    public static int copyToPictures(Context context) {
-        File target = picturesDir();
+    public static Result copyToPictures(Context context) {
+        File target = picturesDir(context);
         if (target == null) {
-            return -1;
+            return new Result(0, 0, null, Wallpapers.folderProblem(context));
         }
         int copied = 0;
+        int failed = 0;
+        String problem = "";
         for (String name : names(context)) {
             File destination = new File(target, name);
             try {
@@ -94,21 +103,27 @@ public final class BundledWallpapers {
                 out.close();
                 input.close();
                 copied++;
-            } catch (Throwable problem) {
-                Log.i(TAG, "bundled wallpapers: could not copy " + name + ": " + problem);
+            } catch (Throwable error) {
+                failed++;
+                if (problem.length() == 0) {
+                    String message = error.getMessage();
+                    problem = message == null ? error.toString() : message;
+                }
+                Log.i(TAG, "bundled wallpapers: could not copy " + name + ": " + error);
             }
         }
         if (copied > 0) {
             MediaScannerConnection.scanFile(context.getApplicationContext(),
                     new String[]{target.getAbsolutePath()}, null, null);
         }
-        Log.i(TAG, "bundled wallpapers: copied " + copied + " to " + target.getAbsolutePath());
-        return copied;
+        Log.i(TAG, "bundled wallpapers: copied " + copied + ", failed " + failed
+                + " in " + target.getAbsolutePath());
+        return new Result(copied, failed, target, problem);
     }
 
-    /** Wallpapers that are already in Pictures/DebloatTV. */
+    /** Wallpapers that are already in the app's wallpaper folder. */
     public static int existingInPictures(Context context) {
-        File dir = picturesDir();
+        File dir = picturesDir(context);
         if (dir == null) {
             return 0;
         }

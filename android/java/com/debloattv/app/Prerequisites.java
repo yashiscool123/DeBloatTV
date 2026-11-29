@@ -89,11 +89,14 @@ public final class Prerequisites {
 
     private static Check storage(Context context) {
         try {
-            File external = Environment.getExternalStorageDirectory();
-            boolean writable = external != null && external.exists();
             File cache = Wallpapers.cacheDir(context);
-            return new Check("Wallpaper storage", writable || cache != null,
-                    "app storage: " + (cache == null ? "unavailable" : cache.getAbsolutePath()));
+            boolean granted = Wallpapers.storageGranted(context);
+            String where = cache == null ? "unavailable" : cache.getAbsolutePath();
+            if (granted) {
+                return new Check("Wallpaper storage", true, "app storage: " + where);
+            }
+            return new Check("Wallpaper storage", false,
+                    "app storage: " + where + ". " + Wallpapers.storageProblem(context));
         } catch (Throwable problem) {
             return new Check("Wallpaper storage", false, "unavailable: " + problem);
         }

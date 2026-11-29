@@ -56,8 +56,8 @@ separately in **[android/README.md](android/README.md)**.
 
 | Requirement | Notes |
 | --- | --- |
-| **Windows 10/11** | The `DeBloatTV.bat` launcher, shortcuts and uninstall entry are Windows-only. macOS/Linux can run the server manually (see [Running manually](#running-manually)). |
-| **Bun 1.1 or newer** | Tested with 1.4.2. Install from a PowerShell window:<br>`powershell -c "irm bun.sh/install.ps1 | iex"`<br>Afterwards `bun --version` must work in a **new** terminal. |
+| **Windows 10/11** | The `scripts\DeBloatTV.bat` launcher, shortcuts and uninstall entry are Windows-only. macOS/Linux can run the server manually (see [Running manually](#running-manually)). |
+| **Bun 1.1 or newer** | Tested with 1.4.2. Install from a PowerShell window:<br>`powershell -c "irm bun.sh/install.ps1 | iex"`<br>Afterwards `bun --version` must work in a **new** terminal. A Bun that ships inside an installed desktop app (`%LOCALAPPDATA%\Programs\<app>\resources\bun\bun.exe`, as Freebuff Desktop does) or under `%USERPROFILE%\.bun\bin` is found automatically, so the batch files work even when `bun` is not on `PATH`. |
 | **Android platform-tools (`adb`) 1.0.41+** | Needed to connect and to read device properties. Download: <https://developer.android.com/tools/releases/platform-tools>. `adb mdns services` (used for wireless-debugging discovery) also requires this version. |
 | **PowerShell 5.1+** | Ships with Windows 10/11. The launcher calls it with `-ExecutionPolicy Bypass`, so no policy change is required. |
 | **Free TCP port 4747** | The server binds `127.0.0.1` only. Override with `DEBLOATTV_PORT` if the port is taken. |
@@ -95,7 +95,19 @@ per-user shortcuts) and listens on loopback only, so no firewall rule has to be 
 
 ## Quick start (one-click)
 
-Double-click **`DeBloatTV.bat`** and pick an action:
+Four one-action batch files in `scripts\` do one thing each:
+
+| File | What it does |
+| --- | --- |
+| `scripts\Start.bat` | Starts the local server and opens `http://127.0.0.1:4747` |
+| `scripts\Stop.bat` | Stops the background server |
+| `scripts\Install.bat` | Installs the desktop tool for this user (folder, shortcuts, Apps & features entry), then installs the newest APK in `android/dist` on every TV attached over adb |
+| `scripts\Uninstall.bat` | Asks for a `Y`, then removes the local install and, if a TV is attached, `com.debloattv.app` from it |
+
+Nothing on the TV is deleted by these files: `Download/Wallpapers` and the reports in
+`/sdcard/DebloatTV` stay where they are.
+
+For the menu with every flag, double-click **`scripts\DeBloatTV.bat`** and pick an action:
 
 ```
   ==========================================================
@@ -113,18 +125,18 @@ Double-click **`DeBloatTV.bat`** and pick an action:
 The same actions can be run directly, which is what the created shortcuts do:
 
 ```bat
-DeBloatTV.bat start       :: start the server and open http://127.0.0.1:4747
-DeBloatTV.bat stop        :: stop the background server
-DeBloatTV.bat deploy      :: install a copy for this user, with shortcuts
-DeBloatTV.bat uninstall   :: stop, remove shortcuts, registry entry and installed files
-DeBloatTV.bat status      :: show what is running and where everything lives
+scripts\DeBloatTV.bat start       :: start the server and open http://127.0.0.1:4747
+scripts\DeBloatTV.bat stop        :: stop the background server
+scripts\DeBloatTV.bat deploy      :: install a copy for this user, with shortcuts
+scripts\DeBloatTV.bat uninstall   :: stop, remove shortcuts, registry entry and installed files
+scripts\DeBloatTV.bat status      :: show what is running and where everything lives
 ```
 
 Advanced flags are passed through to the PowerShell script:
 
 ```bat
-DeBloatTV.bat deploy -SkipShellIntegration
-DeBloatTV.bat deploy -InstallDir "D:\Tools\DeBloatTV"
+scripts\DeBloatTV.bat deploy -SkipShellIntegration
+scripts\DeBloatTV.bat deploy -InstallDir "D:\Tools\DeBloatTV"
 ```
 
 | Flag | Effect |
@@ -139,25 +151,27 @@ browser opens. `bun run dev` remains the way to work on the code with hot reload
 
 ## Installing (deploy) and removing
 
-`DeBloatTV.bat deploy` is a per-user install — no admin prompt, no system-wide changes.
+`scripts\DeBloatTV.bat deploy` is a per-user install — no admin prompt, no system-wide changes.
 
 **It performs these steps**
 
 1. Checks Bun (required) and `adb` (warned if missing), then prints both paths.
 2. Creates `%LOCALAPPDATA%\DeBloatTV` with `app\`, `logs\` and `install.json`.
-3. Copies `package.json`, `src\`, `public\`, `scripts\`, `DeBloatTV.bat` and `README.md` into `app\`.
+3. Copies `package.json`, `src\`, `public\`, `scripts\` (which now holds every `.bat`) and `README.md` into `app\`.
 4. Creates `DeBloatTV.lnk` in the Start Menu and on the Desktop; both run
-   `%LOCALAPPDATA%\DeBloatTV\app\DeBloatTV.bat start`.
+   `%LOCALAPPDATA%\DeBloatTV\app\scripts\DeBloatTV.bat start`.
 5. Registers an **Apps & features** entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\DeBloatTV`
-   whose uninstall command is `app\DeBloatTV.bat uninstall`.
+   whose uninstall command is `app\scripts\DeBloatTV.bat uninstall`.
 
 **Layout after deploy**
 
 ```
 %LOCALAPPDATA%\DeBloatTV\
 ├─ app\                  installed copy, launch it from here
-│  ├─ DeBloatTV.bat      one-click launcher (menu, start/stop/deploy/uninstall/status)
-│  ├─ scripts\debloattv.ps1
+│  ├─ scripts\
+│  │  ├─ DeBloatTV.bat   one-click launcher (menu, start/stop/deploy/uninstall/status)
+│  │  ├─ Start.bat  Stop.bat  Install.bat  Uninstall.bat
+│  │  └─ debloattv.ps1   lifecycle implementation
 │  ├─ src\  public\
 │  ├─ package.json  README.md
 │  └─ storage\            downloads and backups (created on first use)
@@ -167,13 +181,13 @@ browser opens. `bun run dev` remains the way to work on the code with hot reload
 └─ install.json          version, install date, source folder, bun/adb paths, port
 ```
 
-Run `%LOCALAPPDATA%\DeBloatTV\app\DeBloatTV.bat start` (or the shortcut) to start it.
+Run `%LOCALAPPDATA%\DeBloatTV\app\scripts\DeBloatTV.bat start` (or the shortcut) to start it.
 When that installed copy runs, it keeps its logs, PID file and launcher in the install folder —
 including for custom `-InstallDir` locations.
 
 **Removing it**
 
-- Use `DeBloatTV.bat uninstall`, the *DeBloatTV* desktop/Start Menu shortcut's target, or
+- Use `scripts\DeBloatTV.bat uninstall`, the *DeBloatTV* desktop/Start Menu shortcut's target, or
   *Settings → Apps → Installed apps → DeBloatTV → Uninstall*.
 - Uninstall stops the server, deletes both shortcuts, removes the registry entry and deletes the
   install folder (`%LOCALAPPDATA%\DeBloatTV` by default). Bun and Android platform-tools are **not** touched.
@@ -437,12 +451,13 @@ Every connection known to `adb`:
 
 ```
 DeBloatTV/
-├─ DeBloatTV.bat          one-click launcher: menu and start/stop/deploy/uninstall/status
 ├─ README.md
 ├─ ToDos.md               roadmap: milestones, differentiators, backlog
 ├─ package.json           scripts only (start, dev); no dependencies
 ├─ scripts/
-│  └─ debloattv.ps1       lifecycle implementation used by the .bat
+│  ├─ DeBloatTV.bat       one-click launcher: menu and start/stop/deploy/uninstall/status
+│  ├─ Start.bat  Stop.bat  Install.bat  Uninstall.bat   one-action launchers
+│  └─ debloattv.ps1       lifecycle implementation used by the batch files
 ├─ src/
 │  ├─ adb.ts              adb discovery, invocation, devices/mDNS/getprop parsing
 │  ├─ scanner.ts          subnet sweep, SSDP/DIAL, mDNS merge, classification
@@ -465,7 +480,7 @@ DeBloatTV/
 | --- | --- |
 | `adb not found` chip | Install platform-tools and set `ADB_PATH` to the full `adb.exe` path, or add `platform-tools` to `PATH`; restart the server afterwards. |
 | `Bun is not installed` on start/deploy | Install Bun (`powershell -c "irm bun.sh/install.ps1 | iex"`) and open a new terminal so `bun --version` works. |
-| Start says the port is busy | Another instance (or app) owns `4747`. Run `DeBloatTV.bat stop`, or set `DEBLOATTV_PORT` to a free port and start again. |
+| Start says the port is busy | Another instance (or app) owns `4747`. Run `scripts\DeBloatTV.bat stop`, or set `DEBLOATTV_PORT` to a free port and start again. |
 | `Something is still answering on port …` | The stop action refused to kill an untracked process. Find it with `netstat -ano \| findstr :4747` and stop it yourself. |
 | Device not found by the scan | Confirm ADB debugging is on, the device is on the same subnet/VLAN, and Wi-Fi client/AP isolation is off. Try entering the subnet manually (e.g. `192.168.1.0/24`). |
 | Device shows **Authorize on device** | Accept *Allow USB debugging?* on the device (tick *Always allow*), then press Connect again. |
@@ -474,8 +489,8 @@ DeBloatTV/
 | Wireless debugging port keeps changing | Expected. Rescan; mDNS discovery reports the current port. Use `adb tcpip 5555` for a stable port. |
 | Scan finds nothing on a corporate/guest network | Client isolation or a separate VLAN blocks mDNS and direct TCP. Use the same network, or connect via USB and `adb tcpip`. |
 | Props/version fields are empty | `adb shell getprop` failed — usually an unauthorized or offline session. Reconnect and accept the prompt. |
-| Desktop shortcut missing after deploy | Windows may hide new shortcuts briefly; re-run `DeBloatTV.bat deploy`. Enterprise policy may block shortcut creation. |
-| Uninstall entry still listed after uninstall | Refresh *Settings → Apps*. The entry is under `HKCU`; re-run `app\DeBloatTV.bat uninstall`. |
+| Desktop shortcut missing after deploy | Windows may hide new shortcuts briefly; re-run `scripts\DeBloatTV.bat deploy`. Enterprise policy may block shortcut creation. |
+| Uninstall entry still listed after uninstall | Refresh *Settings → Apps*. The entry is under `HKCU`; re-run `app\scripts\DeBloatTV.bat uninstall`. |
 | Want to inspect logs | `%LOCALAPPDATA%\DeBloatTV\logs\server.log` (the launcher appends on every start). |
 | Upload says the folder is invalid | Use an absolute path without shell characters, e.g. `/sdcard/Download`. Spaces are allowed. |
 | Device backup finishes with no data | `adb backup` was not approved on the device, or this Android/Fire OS build ignores it. Approve the prompt, or download `/sdcard` and use app backups instead. |

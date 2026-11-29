@@ -7,8 +7,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigInteger;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.security.PrivateKey;
@@ -17,16 +19,30 @@ import java.security.interfaces.RSAPublicKey;
 import java.util.zip.CRC32;
 
 /**
- * Small ADB client. The app connects to its own device's adbd on 127.0.0.1:5555 and gets the
- * same rights as `adb shell` (uid 2000), which is the only way a normal app can run pm/settings
- * commands without root. The first connection shows "Allow USB debugging?" on the TV; the key is
- * then remembered by the device.
+ * Small ADB client. The app connects to its own device's adbd on 127.0.0.1:5555 and would get the
+ * same rights as `adb shell` (uid 2000), the only way a normal app could run pm/settings commands
+ * without root. The first connection shows "Allow USB debugging?" on the TV; the key is then
+ * remembered by the device.
+ *
+ * <p>Local access is <em>enforced</em>: the socket's source address is bound to 127.0.0.1, any other
+ * host is rejected outright, and every failed attempt closes its socket. Amazon's Fire OS drops ADB
+ * connections that start on the device itself (CVE-2024-27350), so a session that is accepted at the
+ * TCP level but never answered is reported as that block instead of a bare
+ * {@code SocketTimeoutException}; see {@link Shell} for the once-per-10-minutes back-off.</p>
  */
 public final class Adb {
 
     public interface Log {
         void line(String text);
     }
+
+    /** The only host this client may talk to: the app is an on-device client, never a LAN one. */
+    public static final String LOCAL_HOST = "127.0.0.1";
+
+    private static final int CONNECT_TIMEOUT_MS = 2000;
+    private static final int READ_TIMEOUT_MS = 4000;
+    /** Once the TV shows "Allow USB debugging?" a person needs time to fetch the remote. */
+    private static final int AUTHORIZE_TIMEOUT_MS = 20000;
 
     private static final int A_CNXN = 0x4e584e43;
     private static final int A_AUTH = 0x48545541;
@@ -50,54 +66,96 @@ public final class Adb {
 
     public static Adb open(String host, int port, PrivateKey privateKey, RSAPublicKey publicKey,
                            Log log) throws Exception {
+        if (!LOCAL_HOST.equals(host)) {
+            // Enforced, not assumed: no session may leave the device or dial the LAN address.
+            throw new IOException("refusing non-local ADB host " + host);
+        }
         Socket socket = new Socket();
-        android.util.Log.i(TAG, "adb: connecting to " + host + ":" + port);
-        log.line("ADB: connecting to " + host + ":" + port);
-        socket.connect(new InetSocketAddress(host, port), 2500);
-        android.util.Log.i(TAG, "adb: tcp connected");
-        log.line("ADB: tcp connected");
-        socket.setTcpNoDelay(true);
-        socket.setSoTimeout(6000);
-        Adb client = new Adb(socket);
-        client.handshake(host, privateKey, publicKey, log);
-        return client;
+        boolean connected = false;
+        try {
+            socket.bind(new InetSocketAddress(InetAddress.getByName(LOCAL_HOST), 0));
+            android.util.Log.i(TAG, "adb: connecting to " + host + ":" + port + " from " + LOCAL_HOST);
+            log.line("ADB: connecting to " + host + ":" + port + " from " + LOCAL_HOST);
+            socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+            connected = true;
+            android.util.Log.i(TAG, "adb: tcp connected");
+            log.line("ADB: tcp connected");
+            socket.setTcpNoDelay(true);
+            socket.setSoTimeout(READ_TIMEOUT_MS);
+            Adb client = new Adb(socket);
+            client.handshake(host, privateKey, publicKey, log);
+            return client;
+        } catch (SocketTimeoutException silence) {
+            closeQuietly(socket);
+            throw new IOException(connected
+                    ? host + ":" + port + " accepted the connection but adbd sent no ADB packet within "
+                      + READ_TIMEOUT_MS + " ms"
+                    : host + ":" + port + " did not accept a TCP connection within "
+                      + CONNECT_TIMEOUT_MS + " ms", silence);
+        } catch (Exception failure) {
+            // A failed handshake used to leave its socket open; those half-open sockets are what
+            // pile up in adbd's queue and wedge it for the PC as well.
+            closeQuietly(socket);
+            throw failure;
+        }
     }
 
     private void handshake(String host, PrivateKey privateKey, RSAPublicKey publicKey, Log log)
             throws Exception {
         send(A_CNXN, 0x01000000, 4096, "host::\0".getBytes("UTF-8"));
         boolean sentSignature = false;
+        boolean sawAuthRequest = false;
         long deadline = System.currentTimeMillis() + 8000L;
 
-        while (System.currentTimeMillis() < deadline) {
-            Packet packet = read();
-            if (packet == null) {
-                throw new IOException("adbd closed the connection during authentication");
-            }
-            android.util.Log.i(TAG, "adb packet: " + Integer.toHexString(packet.cmd)
-                    + " arg0=" + packet.arg0 + " len=" + packet.data.length);
-            if (packet.cmd == A_CNXN) {
-                log.line("ADB: connected via " + host);
-                return;
-            }
-            if (packet.cmd == A_AUTH) {
-                if (packet.arg0 == 1 && !sentSignature) {
-                    Signature signer = Signature.getInstance("SHA1withRSA");
-                    signer.initSign(privateKey);
-                    signer.update(packet.data);
-                    send(A_AUTH, 2, 0, signer.sign());
-                    sentSignature = true;
-                    log.line("ADB: sent signature");
-                } else {
-                    String base64 = android.util.Base64.encodeToString(encodePublicKey(publicKey),
-                            android.util.Base64.NO_WRAP);
-                    send(A_AUTH, 3, 0, (base64 + "\0").getBytes("US-ASCII"));
-                    log.line("ADB: this device does not know this app's key yet.");
-                    log.line("ADB: accept the \"Allow USB debugging?\" prompt on the TV with the remote.");
+        try {
+            while (System.currentTimeMillis() < deadline) {
+                Packet packet = read();
+                if (packet == null) {
+                    throw new IOException("adbd closed the connection during authentication");
+                }
+                android.util.Log.i(TAG, "adb packet: " + Integer.toHexString(packet.cmd)
+                        + " arg0=" + packet.arg0 + " len=" + packet.data.length);
+                if (packet.cmd == A_CNXN) {
+                    log.line("ADB: connected via " + host);
+                    return;
+                }
+                if (packet.cmd == A_AUTH) {
+                    sawAuthRequest = true;
+                    if (packet.arg0 == 1 && !sentSignature) {
+                        Signature signer = Signature.getInstance("SHA1withRSA");
+                        signer.initSign(privateKey);
+                        signer.update(packet.data);
+                        send(A_AUTH, 2, 0, signer.sign());
+                        sentSignature = true;
+                        socket.setSoTimeout(AUTHORIZE_TIMEOUT_MS);
+                        deadline = System.currentTimeMillis() + AUTHORIZE_TIMEOUT_MS;
+                        log.line("ADB: sent signature");
+                    } else {
+                        String base64 = android.util.Base64.encodeToString(encodePublicKey(publicKey),
+                                android.util.Base64.NO_WRAP);
+                        send(A_AUTH, 3, 0, (base64 + "\0").getBytes("US-ASCII"));
+                        log.line("ADB: this device does not know this app's key yet.");
+                        log.line("ADB: accept the \"Allow USB debugging?\" prompt on the TV with the remote.");
+                    }
                 }
             }
+        } catch (SocketTimeoutException silence) {
+            if (sentSignature) {
+                throw new IOException("adbd asked for this app's key and then stopped answering; accept "
+                        + "\"Allow USB debugging?\" on the TV and press Reconnect", silence);
+            }
+            throw new IOException(sawAuthRequest
+                    ? "adbd asked for this app's key but never sent a device name"
+                    : "adbd accepted the connection but sent no ADB packet", silence);
         }
         throw new IOException("timed out waiting for authorization");
+    }
+
+    private static void closeQuietly(Socket socket) {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+        }
     }
 
     /** Runs one shell command and returns its combined output (shell v1, so no exit code). */

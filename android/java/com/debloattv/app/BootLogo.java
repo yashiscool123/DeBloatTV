@@ -279,7 +279,7 @@ public final class BootLogo {
         List<File> images = new ArrayList<File>();
         File external = Environment.getExternalStorageDirectory();
         File[] folders = {
-                new File(external, "Pictures/DebloatTV"),
+                new File(external, "Download/" + Wallpapers.FOLDER),
                 new File(external, "Pictures"),
                 new File(external, "Download"),
                 new File(external, "DebloatTV"),

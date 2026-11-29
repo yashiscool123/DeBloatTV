@@ -135,7 +135,7 @@ public final class WallpaperOnline {
             if (cached.length() > 0) {
                 return cached.getAbsolutePath();
             }
-            File downloaded = Wallpapers.download(context, address, "thumb-" + hash(address));
+            File downloaded = Wallpapers.downloadCached(context, address, "thumb-" + hash(address));
             return downloaded == null ? null : downloaded.getAbsolutePath();
         } catch (Throwable problem) {
             return null;

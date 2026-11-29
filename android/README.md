@@ -9,7 +9,7 @@ This document covers the Android application in `android/`: what each screen doe
 actually works, how to build it, how to install it, and what is known not to work on which firmware.
 
 - Package: `com.debloattv.app`
-- Current version: **1.9.0** (versionCode 23)
+- Current version: **1.13.3** (versionCode 34)
 - minSdk 21 (Android 5.0) · targetSdk 34
 - No Gradle, no AndroidX, no support libraries: plain `Activity`, `FrameLayout`/`LinearLayout` and
   views built in Java. Java 8 source and bytecode.
@@ -80,13 +80,16 @@ reached from inside the app. All are landscape.
   in-app ad blocking is on.
 - **Open DeBloatTV after every restart** (on by default, and the only switch that turns it off)
   plus buttons for *Open clean home*, *Theme & weather*, *Diagnostics*.
-- **Access** — explains that the app uses root or its own adb connection to `127.0.0.1:5555`;
-  **Reconnect** drops the cached session and probes again, **Show log** reveals the raw connection
-  log.
+- **Access** — explains that the app uses root, else its own adb connection to `127.0.0.1:5555`
+  (source address bound to loopback, so no LAN address is ever dialled); **Reconnect** drops the
+  cached session and probes again, **Show log** reveals the raw connection log.
 - **Modules** — *Debloat & telemetry*, *Speedup & storage*, *Restore*.
 
 Shell probing is cached process-wide in `Access`, with a 60 s back-off after a failure so the UI does
-not repeatedly open sockets; pressing **Run** forces a fresh probe.
+not repeatedly open sockets; pressing **Run** forces a fresh probe. A refused local path is
+remembered in `Shell` for ten minutes as well, because Fire OS drops device-originated ADB
+connections and a probe that is never accepted leaves a half-open socket that can wedge adbd for
+the PC.
 
 ### DebloatActivity — Debloat & telemetry
 
@@ -228,13 +231,14 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
 - **Preview** of the current background with the chosen accent colour.
 - **Background** mode: Solid colour · Gradient · Picture · Rotating folder · Online.
 - **Wallpapers included with the app** — how many pictures the APK carries, how many are already on
-  the device, **Copy to Pictures** and **Use device Pictures folder**.
+  the device, **Copy to Downloads** and **Use wallpapers folder**.
 - **Gradient colours** — **two to five stops**, each with its own colour and its own position in
   percent, plus a direction of 0°, 45°, 90°, 135°, 180°, 225°, 270° or 315°. Select a stop with
   `Stop 1…5`, pick its colour from the 18-swatch palette, and move it with `−10% / −5% / +5% /
   +10%`; `Add colour` inserts a stop in the widest gap, `Remove colour` takes the selected one out
   (never below two). The preview is the real renderer, so it matches the home screen exactly.
-- **Picture** — pick a still image; the picker scans `Pictures`, `Pictures/DebloatTV`, `Download`,
+- **Picture** — pick a still image; the picker scans every volume's `Pictures`, `Download`,
+  `Download/Wallpapers`,
   `DCIM`, `DCIM/Camera` and the root of shared storage, and the chosen image is copied into app
   storage so it survives the source being deleted.
 - **Rotating folder** — folder, order (sequence or random) and interval (1, 5, 15, 30, 60, 180 or
@@ -289,9 +293,9 @@ back to ipapi.co). The last reading is cached in preferences and shown when offl
   replacement Home at boot. The package is recorded with `Store.markApplied`, so Restore re-enables
   it; the raw `pm disable-user` output and the `pm list packages -d` check are shown.
 - Everything is capability-honest: Fire OS 5 refuses package control and ignores third-party Home
-  apps, so on this stick the screen prints the real refusal (`No privileged access. 127.0.0.1:
-  java.net.SocketTimeoutException`) and changes nothing. Android TV / Google TV with shell access
-  get the working path.
+  apps, so on this stick the screen prints the real refusal — adbd accepts `127.0.0.1:5555` and then
+  sends nothing, which the app names as Amazon's on-device ADB block (CVE-2024-27350) — and changes
+  nothing. Android TV / Google TV with shell access get the working path.
 
 ### BootLogoActivity — Boot logo
 
@@ -404,7 +408,9 @@ prints it on Diagnostics.
 
 - `/sdcard/DebloatTV/` — text reports written by the Diagnostics screen
   (`<title>-<yyyy-MM-dd_HH-mm-ss>.txt`, including device, Android version and timestamp).
-- `/sdcard/Pictures/DebloatTV/` — where **Copy to Pictures** puts the bundled wallpapers. A
+- `/sdcard/Download/Wallpapers/` — the app's own wallpaper folder: **Copy to Downloads** puts the
+  bundled pictures there, a chosen picture is copied in as `wallpaper.jpg`, and online wallpapers
+  are downloaded there. Delete a file there and it is gone from the app as well. A
   subfolder on purpose, so the owner's own photos are never overwritten.
 - `/sdcard/DebloatTV/themes/` — exported theme packages (`<name>.dtvtheme`, a ZIP with
   `profile.txt` and an optional `wallpaper.jpg`) and the drop folder for **Import from folder**.
@@ -454,14 +460,14 @@ views are code.
 | `Catalog.java` | Curated package list with descriptions and warnings |
 | `Capabilities.java` | Firmware feature gating |
 | `Prerequisites.java` | Pre-flight checks shown on the landing screen |
-| `Shell.java`, `Adb.java`, `Access.java` | Root/adb shell, `127.0.0.1:5555` bootstrap, shared session |
+| `Shell.java`, `Adb.java`, `Access.java` | Root/adb shell, loopback-only `127.0.0.1:5555` client (source-bound, sockets closed on failure), shared session |
 | `Keys.java` | Input-event helpers for remote keys |
 | `Cleanup.java` | File and cache reclamation |
 | `Store.java` | All persisted state |
 | `Ui.java` | Screen scaffolding, buttons, checkboxes, focus handling |
 | `Theme.java` | Colours and shared drawing |
 | `Wallpapers.java` | Scanning, decoding, caching, rotation helpers |
-| `BundledWallpapers.java` | Lists the APK's `assets/wallpapers` and copies them to Pictures |
+| `BundledWallpapers.java` | Lists the APK's `assets/wallpapers` and copies them to `Download/Wallpapers` |
 | `WallpaperOnline.java` | Wallhaven search + download |
 | `Weather.java`, `Stats.java` | Weather lookup/cache and live system readings |
 
@@ -478,8 +484,9 @@ Declared in `android/AndroidManifest.xml`:
 | --- | --- |
 | `INTERNET`, `ACCESS_NETWORK_STATE` | Weather, online wallpapers, the prerequisite network check |
 | `READ_EXTERNAL_STORAGE` | The picture picker and rotation folders |
-| `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="28"`) | Copying bundled wallpapers into `Pictures` on older firmware |
+| `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="28"`) | Copying bundled wallpapers into `Download/Wallpapers` on older firmware |
 | `MANAGE_EXTERNAL_STORAGE` | The same on newer firmware, when the user grants all-files access |
+| `READ_MEDIA_IMAGES` | Android 13+ picture read, asked for when all-files access is refused |
 | `READ_LOGS` | Speedup's log-buffer read — granted once via `pm grant` |
 | `WRITE_SECURE_SETTINGS`, `WRITE_SETTINGS` | Animation scales and other secure settings |
 | `KILL_BACKGROUND_PROCESSES` | Stopping background apps |
@@ -557,7 +564,11 @@ adb shell pm grant com.debloattv.app android.permission.WRITE_SECURE_SETTINGS
 ```
 
 The app also has its own ADB path: it connects to `127.0.0.1:5555` from the device itself, so package
-control works without a computer once debugging is on. Root, when present, is used first.
+control works without a computer once debugging is on. Local access is enforced — the socket's
+source address is bound to `127.0.0.1`, the TV's LAN address is never dialled, and every failed
+attempt closes its socket. Root, when present, is used first. On Fire OS that local path is refused
+by the firmware itself (CVE-2024-27350: connections that start on the device are dropped), so the
+app reports the block and stops probing for ten minutes instead of leaving adbd wedged.
 
 ---
 
@@ -570,15 +581,25 @@ succeeds and simply produces an app with no bundled pictures.
 
 In **Theme & weather → Wallpapers included with the app**:
 
-- **Copy to Pictures** writes them to `/sdcard/Pictures/DebloatTV/`, skipping files that are already
+- **Copy to Downloads** writes them to `/sdcard/Download/Wallpapers/`, skipping files that are already
   there at the same size, then asks the media scanner to index the folder so the TV gallery sees
-  them. On Android 6+ the storage permission is requested at that moment; if the firmware refuses
-  shared storage the screen says so.
-- **Use device Pictures folder** points the rotation at `Pictures/DebloatTV` and switches the
-  background to *Rotating folder* in one action, so the device's own Pictures folder is what gets
-  shown.
-- The still-picture picker also lists `Pictures/DebloatTV`, so copied samples can be chosen
+  them. The storage access that firmware actually needs is requested at that moment (all-files
+  access on Android 11+, the runtime storage permission on Android 6-10); if it is refused the
+  screen says so in the firmware's own terms instead of failing silently.
+- The picture picker and *Choose folder…* browse **volumes**, not one hard-coded path: internal
+  storage, then memory cards and USB drives (Android TV mounts them under `/storage`, Fire OS under
+  `/mnt`). A folder the firmware returns no listing for is reported with that reason and a shortcut
+  to the storage screen, never as an empty dialog. Choosing *Rotating folder* with no folder set
+  opens the picker immediately.
+- **Use wallpapers folder** points the rotation at `Download/Wallpapers` and switches the
+  background to *Rotating folder* in one action, so the folder the app keeps its pictures in is what
+  gets shown.
+- The still-picture picker also lists `Download/Wallpapers`, so copied samples can be chosen
   individually.
+- `Wallpapers.folder(context)` is the one place that decides the path: `Download/Wallpapers` when the
+  firmware allows writes there, otherwise the app-specific external folder (never a permission
+  error). The screen says which one it got. Nothing is written under `Android/data` unless that is
+  the only writable place — the default is the public `Download` folder.
 
 Expect a ~16 MB APK once the samples are inside (about 280 KB without them).
 
@@ -609,6 +630,12 @@ unzip -l android/dist/DebloatTV-1.5.0-universal.apk | grep assets/wallpapers
 of `uiautomator dump` calls; `adb devices` then says `offline` while the box still pings. Power-cycle
 the TV (pull the power for a few seconds); there is no on-box fix.
 
+**The app says local ADB is blocked.** That is the firmware, not the app: Amazon's Fire OS refuses
+ADB connections that start on the TV itself (CVE-2024-27350, blocked since February 2024), so
+`127.0.0.1:5555` and the TV's own LAN address both accept TCP and stay silent. Use a PC's `adb`
+(`adb connect <tv-ip>:5555`) or a rooted box. The app reports the block once, closes the socket and
+does not retry for ten minutes, because a connection that is never accepted is what wedges adbd.
+
 **Blame the device before the app.** Check *Diagnostics* and the landing screen's prerequisite card
 first: they report the actual shell state, VPN state and firmware limits. Use **Show log** for the
 raw connection output.
@@ -624,8 +651,14 @@ the shell uid. Use telemetry blocking, which needs no root and works there.
 resets home/theme changes per area. Nothing was uninstalled, so a restart plus Restore returns the
 box to its previous state.
 
-**Wallpapers do not appear.** Copy them first, then choose *Use device Pictures folder*; if the copy
-reports that storage was refused, grant the storage permission (or all-files access) and retry.
+**Wallpapers do not appear / the folder list is empty.** The picker needs shared-storage access:
+Android 11+ (Android TV 12-14 included) hides every folder outside the app behind
+`MANAGE_EXTERNAL_STORAGE`, and a runtime storage permission does **not** replace it on those builds.
+Touching *Choose folder…*, *Choose picture…* or *Copy to Downloads* opens the system screen for
+all-files access the first time, and repeats the action once it is granted. From a computer the same
+grant is: `adb shell appops set com.debloattv.app MANAGE_EXTERNAL_STORAGE allow`. On Fire OS 5
+(API 22) the install-time storage permission is already granted, so a folder that still fails to
+list is a mount problem — check the volume list for the USB drive or memory card instead.
 
 **Reports.** Diagnostics can write a timestamped text report to `/sdcard/DebloatTV/`; it includes the
 device, Android version and the readings, which is what a bug report needs.
@@ -648,6 +681,9 @@ device, Android version and the readings, which is what a bug report needs.
 
 | Version | versionCode | Summary |
 | --- | --- | --- |
+| 1.13.3 | 34 | The app's wallpaper folder moves to the public `Download/Wallpapers` (no more hidden app folder), *Copy to Downloads* quotes the real OS error instead of always blaming a permission, and one-click `scripts/Start.bat` / `Stop.bat` / `Install.bat` / `Uninstall.bat` do one action each |
+| 1.13.2 | 33 | Wallpaper and rotation-folder pickers ask for the storage access the firmware really needs (all-files access on Android TV 11+, the runtime permission on Android 6-10), browse internal storage, memory cards and USB drives, and report a folder the firmware refuses to list instead of showing an empty list |
+| 1.13.1 | 32 | Local ADB is enforced loopback-only (source-bound socket, LAN never dialled) and fails fast with the real reason instead of `java.net.SocketTimeoutException`; a failed attempt closes its socket and is not retried for ten minutes, so probing no longer wedges adbd |
 | 1.13.0 | 31 | Wallpaper opacity (100-25%) and an optional background colour layer that hands every panel to the transparent glass finish; full settings backups with automatic safety copies before every destructive action; all rows wrap so no button or label leaves the screen |
 | 1.12.0 | 30 | System Home section with the firmware's own settings screens, Home-app replacement and stock-launcher disable (capability-gated), and a root-only boot-logo tool with backup/restore |
 | 1.11.0 | 29 | Exportable theme profiles (settings + wallpaper as one `.dtvtheme` package), built-in Current theme and Milky Glass, three glass finishes, and a home re-fitted so no label or panel is cut at 1080p |
@@ -660,7 +696,7 @@ device, Android version and the readings, which is what a bug report needs.
 | 1.8.0 | 22 | Diagnostics names the apps this firmware cannot run (newer-Android builds, wrong-ABI native code) and checks shared storage with a real write/remove |
 | 1.7.0 | 21 | Per-tracker ticks that work without package control: a stored domain allow-list the DNS sinkhole honours |
 | 1.6.0 | 20 | *Bloat & memory* screen: 24 suggestions filtered to installed packages, reversible disable, RAM ranking from `dumpsys meminfo` |
-| 1.5.0 | 19 | Sample wallpapers bundled into the APK; copy to `Pictures/DebloatTV`; *Use device Pictures folder* |
+| 1.5.0 | 19 | Sample wallpapers bundled into the APK; copy to the app's wallpaper folder; *Use wallpapers folder* |
 | 1.4.1 | 18 | Blocklist split into 36 telemetry + 84 ad domains; *Block ads inside apps* with live reload |
 | 1.4.0 | 17 | Wallpaper modes (colour/gradient/picture/rotate/online), home widgets, 200-app grid, prerequisites screen, undo buttons |
 | 1.3.0 | see its release file | Intent-based blocking that survives reboots, boot receiver retries, remote-first focus, weather interval, hex colours |
