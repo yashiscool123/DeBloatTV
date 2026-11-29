@@ -187,6 +187,10 @@ Modules
     the Home-app picker and the launcher itself; the stock launcher can be disabled where the
     firmware allows it, and a root-only boot-logo tool backs up, writes and restores the logo
     partition. Fire OS 5 refuses the package control and has no root, and the app says so.
+  - Transparency and undo: the wallpaper has its own opacity and can drop the colour layer over it,
+    in which case every panel falls back to transparent glass; full settings backups are listed and
+    restorable, and a safety copy is written automatically before Save, Reset, profile apply, a Home
+    app change, a launcher disable or a boot-logo write.
   - Theme profiles: save the current look, apply another, and export or import it as one .dtvtheme
     package (settings plus the wallpaper picture) through /sdcard/DebloatTV/themes. Ships with the
     Current theme and a Milky Glass profile (white glass on a black wallpaper).

@@ -134,6 +134,9 @@ android/
     OsSettings            the firmware's settings screens, filtered to what resolves
     BootLogoActivity      backup / choose BMP / typed-confirm write / restore
     BootLogo              root-only logo partition discovery, dd, BMP validation
+    BackupActivity        settings snapshots: back up, restore, delete
+    Backup                snapshot files in /sdcard/DebloatTV/backups
+    WrapRow               wrapping row returned by Ui.row
     Store / Ui / Cleanup / Access
   res/                     values, drawable selectors, generated icons and banner
   art/icon-source.png      source artwork for the icon pipeline
@@ -624,3 +627,28 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
 - Verification of these screens is UI plus raw logcat: `mResumedActivity` for the launched settings
   activity, and `logcat -s DebloatTV` for the `syshome:` / `bootlogo:` lines that carry the command
   output. Nothing here can be proven by the build passing.
+
+## 33. Backups, wrapping rows and wallpaper transparency (1.13.0)
+
+- `Store.snapshot()` dumps every preference as `type|key|value` (`S/I/B/L/F/SS`), and
+  `Store.restore()` clears and rewrites them in one synchronous `commit()`. These are the only two
+  places that touch the whole preference file; do not add a second ad-hoc reset path.
+- `Backup.safety(store, reason)` is called **before the first write** of anything that changes more
+  than the current form: theme Save, Reset home, profile apply, Home-app change, stock-launcher
+  disable and boot-logo write. It writes `/sdcard/DebloatTV/backups/settings-<stamp>.txt`; on the
+  AFTT a snapshot is 55 settings / ~1.7 KB. When adding a destructive action, add its safety copy
+  and a caution dialog in the same change.
+- Caution dialogs go through `Ui.caution(...)` (title, what changes, explicit confirm label). The
+  boot-logo write still needs the typed `WRITE` on top, because it is a raw partition write.
+- `Ui.row` now returns `WrapRow`, a flow layout: children keep their natural width and wrap to the
+  next line when the row is full. This is what keeps the fifth button reachable at 1080p. Any new row
+  of buttons/chips must use `Ui.row`, not a bare horizontal `LinearLayout`. `WrapRow` still extends
+  `LinearLayout`, so existing `LinearLayout row = Ui.row(...)` call sites compile unchanged.
+- Wallpaper: `wallpaper_opacity` (10-100, default 100) sets `ImageView.setAlpha`; `wallpaper_scrim`
+  (default true) controls the harmonised colour layer over a picture. With the scrim off, the picture
+  is untouched and `HomeActivity.applyTheme()` forces the glass style to `auto`, so panels stay
+  transparent glass even when the stored style is `milk` — verified on the AFTT with a 50% picture:
+  no colour layer, glass rail/tiles, labels still readable.
+- Both settings travel in a theme profile (`opacity=`, `scrim=`), so an imported `.dtvtheme` carries
+  the same transparency as the exported one. Older profiles without the keys default to 100% and
+  scrim on.

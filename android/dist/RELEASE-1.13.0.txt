@@ -1,0 +1,50 @@
+﻿DebloatTV 1.13.0 (versionCode 31)
+Built: 2026-11-29 14:00:25
+
+Package : com.debloattv.app
+Min SDK : 21 (Android 5.0)  Target SDK: 34
+ABIs    : universal (no native code)
+Size    : 16294.1 KB
+SHA-256 : 6ceff728a1d2aaa462517b64d306f5bc24fd15264399f1a76b6d855816d47ec9
+
+Modules
+  - Capability gating: the app detects what the firmware can do (Fire OS 5: no package control,
+    no Home takeover) and disables those controls with an explanation instead of attempting them.
+    Android TV / Google TV keep every feature.
+  - Home theme: background colour, accent colour, wallpaper and name, with automatic light/dark
+    text contrast. Gradients take 2-5 colours, each with its own percentage position, and eight
+    directions.
+  - Launcher: an Amazon-style left rail (Home / Apps / Tools, clock, weather, sinkhole state) and an
+    Apple-TV-style hero banner that follows focus through your apps, with the app shelf, an app grid
+    and the tools one press away. One tile per app is moved between the shelf and the grid, and each
+    icon, label and banner tint is read once per app. Opens itself after every restart unless the
+    checkbox on the landing screen is turned off. Registers for CATEGORY_HOME: Android TV and Google
+    TV offer it as the system Home; Fire OS 5 ignores third-party Home apps entirely.
+  - Glass and contrast: glass rail, tiles and stat cards with a focus ring, in Auto (smoked or
+    frosted by surface), Smoke and Milky finishes; every text colour is checked against the WCAG
+    contrast ratio of the surface it sits on (including a wallpaper's harmonised tone, the glass
+    fill and the hero banner's own wash), so light themes, milk glass and bright photos stay
+    legible. Icons are decoded once into 96 px bitmaps, the wallpaper is a single cached bitmap, and
+    both are recycled when the launcher leaves the screen.
+  - System Home and boot: the System section lists the firmware's own settings screens next to
+    the Home-app picker and the launcher itself; the stock launcher can be disabled where the
+    firmware allows it, and a root-only boot-logo tool backs up, writes and restores the logo
+    partition. Fire OS 5 refuses the package control and has no root, and the app says so.
+  - Transparency and undo: the wallpaper has its own opacity and can drop the colour layer over it,
+    in which case every panel falls back to transparent glass; full settings backups are listed and
+    restorable, and a safety copy is written automatically before Save, Reset, profile apply, a Home
+    app change, a launcher disable or a boot-logo write.
+  - Theme profiles: save the current look, apply another, and export or import it as one .dtvtheme
+    package (settings plus the wallpaper picture) through /sdcard/DebloatTV/themes. Ships with the
+    Current theme and a Milky Glass profile (white glass on a black wallpaper).
+  - Diagnostics: telemetry sinkhole state, shell access, real DNS answers for the telemetry domains,
+    storage, memory and which catalog packages are installed.
+  - Debloat & telemetry: package disabling via root/self-ADB (verified with pm list packages -d),
+    plus a rootless DNS sinkhole that blocks telemetry and ad domains for every app.
+  - Speedup & storage: clear log buffers, stop background apps, disable/restore animations,
+    trim caches / filesystem where permitted, scan and bulk-delete installers, backups,
+    app caches and downloads.
+  - Restore: re-enable everything this app disabled and restore animation scales.
+
+Runs on Fire TV (Fire OS 5+), Android TV and Google TV.
+Nothing is ever uninstalled; every action is re-runnable.

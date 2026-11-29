@@ -180,11 +180,31 @@ public final class Ui {
         return button;
     }
 
+    /**
+     * A row of controls that wraps instead of overflowing the screen. On a TV a settings page cannot
+     * be scrolled sideways, so a fifth button past the right edge is simply unreachable; every row of
+     * buttons, chips and labels goes through here.
+     */
     public static LinearLayout row(Activity activity, LinearLayout parent) {
-        LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        WrapRow row = new WrapRow(activity);
         parent.addView(row);
         return row;
+    }
+
+    /** A caution confirmation: title, what will change, and an explicit confirm label. */
+    public static void caution(final Activity activity, String title, String message,
+                               String confirmLabel, final Runnable action) {
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton(confirmLabel, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        action.run();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     public static TextView log(Activity activity, LinearLayout parent) {

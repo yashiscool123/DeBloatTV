@@ -80,6 +80,18 @@ public class SystemActivity extends Activity {
         stockBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(stockBox);
 
+        Ui.section(this, root, "Undo");
+        Ui.text(this, root,
+                "Changing the Home app or disabling a launcher writes a settings backup first. "
+                        + "Settings backup restores it; Restore also re-enables a disabled package.",
+                Ui.MUTED, 12);
+        Ui.button(this, Ui.row(this, root), "Settings backup…", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(SystemActivity.this, BackupActivity.class));
+            }
+        });
+
         Ui.section(this, root, "Boot logo");
         Ui.text(this, root,
                 "The boot logo is a raw partition the bootloader draws before Android exists. "
@@ -143,10 +155,12 @@ public class SystemActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Make " + app.label + " the Home app?")
                 .setMessage("Runs `cmd package set-home-activity " + app.component
-                        + "`. The Home key and the start of the system will open this app.")
+                        + "`. The Home key and the start of the system will open this app.\n\n"
+                        + "Your current settings are backed up first; Settings backup can undo this.")
                 .setPositiveButton("Set as Home", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
+                        Backup.safety(store, "home app change");
                         run("Asking the package manager…", new Task() {
                             @Override
                             public String run() {
@@ -198,10 +212,12 @@ public class SystemActivity extends Activity {
                 .setTitle("Disable " + launcher.label + "?")
                 .setMessage("`pm disable-user --user 0 " + launcher.packageName + "`\n\n"
                         + "Only do this after DeBloatTV is the Home app, or the Home key will have "
-                        + "nothing to open. The package is not uninstalled and Restore re-enables it.")
+                        + "nothing to open. The package is not uninstalled and Restore re-enables it.\n\n"
+                        + "A settings backup is written before the command runs.")
                 .setPositiveButton("Disable", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
+                        Backup.safety(store, "stock launcher disable");
                         run("Disabling " + launcher.packageName + "…", new Task() {
                             @Override
                             public String run() {

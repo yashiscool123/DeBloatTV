@@ -275,6 +275,11 @@ public class HomeActivity extends Activity {
     private void applyTheme() {
         root.setBackgroundColor(background);
         glassStyle = store.glassStyle();
+        // A wallpaper with the colour layer switched off always gets the transparent glass finish,
+        // whatever glass style was stored: the picture is the background, panels are frosted glass.
+        if (!store.wallpaperScrim() && pictureMode()) {
+            glassStyle = ThemeProfile.GLASS_AUTO;
+        }
         surface = computeSurface();
         primaryText = Theme.textOn(surface);
         secondaryText = Theme.mutedOn(surface);
@@ -355,6 +360,13 @@ public class HomeActivity extends Activity {
         return background;
     }
 
+    /** True for the modes that draw a picture; colour and gradient have nothing to be transparent. */
+    private boolean pictureMode() {
+        String mode = store.wallpaperMode();
+        return Store.MODE_PICTURE.equals(mode) || Store.MODE_ROTATE.equals(mode)
+                || Store.MODE_ONLINE.equals(mode);
+    }
+
     /** The one wallpaper bitmap for the current mode, decoded once and reused until it changes. */
     private Bitmap picture() {
         String mode = store.wallpaperMode();
@@ -411,6 +423,16 @@ public class HomeActivity extends Activity {
         Bitmap picture = picture();
         if (picture != null) {
             wallpaper.setImageBitmap(picture);
+            // Fully opaque by default; a lower percentage lets the theme colour show through.
+            wallpaper.setAlpha(store.wallpaperOpacity() / 100f);
+            scrim.setVisibility(View.VISIBLE);
+            if (!store.wallpaperScrim()) {
+                // No colour layer: the picture is exactly what the user chose, and the rail, tiles
+                // and cards are transparent glass over it.
+                scrim.setBackground(null);
+                scrim.setVisibility(View.GONE);
+                return;
+            }
             // The scrim is tinted with the wallpaper's own harmonised tone, so the left rail and the
             // clock sit on a predictable surface while the picture keeps its character.
             scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -419,6 +441,7 @@ public class HomeActivity extends Activity {
             return;
         }
         releaseWallpaper();
+        scrim.setVisibility(View.VISIBLE);
         if (Store.MODE_COLOUR.equals(mode)) {
             scrim.setBackgroundColor(background);
             return;
@@ -1263,6 +1286,12 @@ public class HomeActivity extends Activity {
                 openSystemLauncher();
             }
         }, systemButtons);
+        action(first, "Backups", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(HomeActivity.this, BackupActivity.class));
+            }
+        }, systemButtons);
 
         LinearLayout row = null;
         for (int i = 0; i < entries.size(); i++) {
@@ -1285,7 +1314,8 @@ public class HomeActivity extends Activity {
         }
 
         Ui.text(this, parent,
-                "D-pad scrolls this section. Screens this firmware does not ship are not listed.",
+                "D-pad scrolls this section. Screens this firmware does not ship are not listed. "
+                        + "Every change that rewrites settings takes a backup first.",
                 secondaryText, 11);
     }
 

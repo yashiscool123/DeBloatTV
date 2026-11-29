@@ -177,6 +177,9 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
 - **Hero banner** (from Apple TV): the tile you are standing on fills a wide banner with its icon,
   its name, its package and its own colour wash; the default banner is DeBloatTV itself.
   Pressing OK on a tile opens that app.
+- **Every row wraps**: buttons, chips and label+button rows run through `WrapRow`, so a fifth
+  control moves to the next line instead of disappearing past the right edge. On a TV a settings
+  page cannot be scrolled sideways, so a clipped button used to be simply unreachable.
 - **System** carries every system settings screen this firmware answers for — Settings, Wi-Fi,
   Network, Display, Sound, Apps, Accessibility, Device info, Home app and whatever else resolves —
   plus `Home & boot`, `Boot logo` and the firmware launcher itself. The list is resolved with the
@@ -204,7 +207,9 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
   laid out three cards per line so all six fit without running off screen. Any live reading turns
   on a 3 s refresh loop; with all of them off the screen is static and cheap.
 - Wallpaper driven by the theme settings: solid colour, gradient, one still picture, a rotating
-  folder of pictures, or downloaded online wallpapers.
+  folder of pictures, or downloaded online wallpapers. A picture is drawn fully opaque by default,
+  its opacity can be lowered (100/90/75/50/25%), and the theme-colour layer over it can be switched
+  off — the picture is then untouched and every panel falls back to the transparent glass finish.
 - An app grid built from `CATEGORY_LEANBACK_LAUNCHER` plus `CATEGORY_LAUNCHER`, capped at **200**
   apps, sorted for D-pad traversal.
 - On Android TV / Google TV it can be chosen as the system Home (priority 1000 `HOME` intent
@@ -236,6 +241,9 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
   360 minutes); the folder is read recursively, so subfolders work.
 - **Online wallpapers** — category suggestions fetched from the Wallhaven API; downloads are cached
   in app storage.
+- **Wallpaper transparency** — 100/90/75/50/25% opacity for the picture, and an On/Off background
+  colour layer over it. Off removes the colour layer entirely; the rail, tiles and cards then always
+  use the transparent glass finish, whatever glass style was stored.
 - **Glass finish** — Auto · Smoke · Milky, the panel treatment the home screen draws with.
 - **Theme profiles** — the whole look as one package you can export, import and apply:
   - a profile carries the background colour, accent, wallpaper mode, gradient stops and angle, glass
@@ -249,11 +257,24 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
   - **Delete profile** removes a saved or imported profile; the built-ins stay.
 - **Your name**, **Weather updates** (5, 15, 30, 60 or 180 minutes; stored value clamped to
   1–1440), **Home widgets** toggles.
-- **Save**, **Defaults** and **Reset home**, the last of which undoes every home-screen
-  customisation in one step.
+- **Save**, **Defaults**, **Reset home** and **Backups**. Save and Reset both write a settings
+  backup first and confirm with a caution dialog; Backups opens the snapshot list and can restore
+  any of them.
 
 Weather comes from Open-Meteo; the location is looked up from the public IP (ip-api.com, falling
 back to ipapi.co). The last reading is cached in preferences and shown when offline.
+
+### BackupActivity — Settings backup
+
+- Every preference the app owns (theme, wallpaper choice, opacity and background layer, glass
+  finish, widgets, saved theme profiles, blocking flag, disabled-package list) is written to
+  `/sdcard/DebloatTV/backups/settings-<stamp>.txt` as `type|key|value` lines.
+- **Back up now** takes one on demand. **Restore** shows a caution dialog, writes a safety copy of
+  the current state first, then replaces the preference file in one synchronous commit, so a restore
+  is itself undoable. **Delete** removes a single snapshot.
+- Automatic safety copies are taken before: theme Save, Reset home, applying a theme profile,
+  changing the Home app, disabling the stock launcher and writing a boot logo. `Store.snapshot()`
+  and `Store.restore()` are the only places that read or write the whole preference set.
 
 ### SystemActivity — System home & boot
 
@@ -373,7 +394,8 @@ prints it on Diagnostics.
 - home: name, wallpaper path, `wallpaper_mode`, gradient start/end, rotate folder/order/minutes,
   online category, current rotation picture and timestamp;
 - `home_glass_style` (`auto`/`smoke`/`milk`), `theme_profiles` (every saved profile, one text
-  block each) and `boot_logo_partition` (last logo partition touched);
+  block each), `boot_logo_partition` (last logo partition touched), `wallpaper_opacity` (10-100)
+  and `wallpaper_scrim` (the colour layer over a picture);
 - `home_background`, `home_accent`, `boot_home` (+ `boot_home_on_by_default`, the one-time
   migration marker), `weather_interval_minutes`, widget toggles;
 - animation backups (`anim_*`) taken before animations are disabled.
@@ -388,6 +410,8 @@ prints it on Diagnostics.
   `profile.txt` and an optional `wallpaper.jpg`) and the drop folder for **Import from folder**.
 - `/sdcard/DebloatTV/bootlogo-<partition>.img` — a byte-for-byte backup of the logo partition, taken
   before any write and used by **Restore backup**.
+- `/sdcard/DebloatTV/backups/settings-<stamp>.txt` — full settings snapshots (manual and automatic
+  safety copies), restored by **Settings backup**.
 
 **App-private storage** — copied still pictures, the rotation cache and downloaded online
 wallpapers live under the app's files/cache directories and disappear when the app is uninstalled.
@@ -396,7 +420,7 @@ wallpapers live under the app's files/cache directories and disappear when the a
 
 ## 7. Source map
 
-Everything is in `android/java/com/debloattv/app/` (40 files, ~12,100 lines), no layout XML — the
+Everything is in `android/java/com/debloattv/app/` (43 files, ~12,800 lines), no layout XML — the
 views are code.
 
 | File | Role |
@@ -411,6 +435,9 @@ views are code.
 | `OsSettings.java` | The firmware's settings screens, filtered to the ones this build resolves |
 | `BootLogoActivity.java` | Backup, choose-BMP, typed-confirmation write and restore for the logo partition |
 | `BootLogo.java` | Root-only logo partition discovery, `dd` backup/restore/flash, BMP validation |
+| `BackupActivity.java` | Snapshot list: back up now, restore (with safety copy), delete |
+| `Backup.java` | Settings snapshots in `/sdcard/DebloatTV/backups` and describe/restore helpers |
+| `WrapRow.java` | Wrapping row used by `Ui.row`, so no control runs past the screen edge |
 | `Gradient.java` | Android-free stop list: parsing `#RRGGBB@40`, ordering, percentage clamps, interpolation (JVM-testable) |
 | `GradientBackdrop.java` | Drawable that paints those stops at any angle through a `LinearGradient` shader |
 | `DebloatActivity.java` | Sinkhole controls, DNS check, catalogue with per-package notes |
@@ -621,6 +648,7 @@ device, Android version and the readings, which is what a bug report needs.
 
 | Version | versionCode | Summary |
 | --- | --- | --- |
+| 1.13.0 | 31 | Wallpaper opacity (100-25%) and an optional background colour layer that hands every panel to the transparent glass finish; full settings backups with automatic safety copies before every destructive action; all rows wrap so no button or label leaves the screen |
 | 1.12.0 | 30 | System Home section with the firmware's own settings screens, Home-app replacement and stock-launcher disable (capability-gated), and a root-only boot-logo tool with backup/restore |
 | 1.11.0 | 29 | Exportable theme profiles (settings + wallpaper as one `.dtvtheme` package), built-in Current theme and Milky Glass, three glass finishes, and a home re-fitted so no label or panel is cut at 1080p |
 | 1.10.2 | 28 | Tools section scrolls, so every tool button stays on screen at 1080p |

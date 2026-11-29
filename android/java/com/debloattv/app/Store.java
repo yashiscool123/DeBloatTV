@@ -32,6 +32,8 @@ public final class Store {
     private static final String KEY_GLASS_STYLE = "home_glass_style";
     private static final String KEY_PROFILES = "theme_profiles";
     private static final String KEY_BOOT_LOGO_PARTITION = "boot_logo_partition";
+    private static final String KEY_WALLPAPER_OPACITY = "wallpaper_opacity";
+    private static final String KEY_WALLPAPER_SCRIM = "wallpaper_scrim";
     private static final String KEY_WEATHER_INTERVAL = "weather_interval_minutes";
     private static final String KEY_WALLPAPER_MODE = "wallpaper_mode";
     private static final String KEY_BLOCK_IN_APP_ADS = "block_in_app_ads";
@@ -215,6 +217,29 @@ public final class Store {
         }
         // Installs from before modes existed had a still picture if a path was chosen.
         return wallpaperPath().length() > 0 ? MODE_PICTURE : MODE_COLOUR;
+    }
+
+    /** Wallpaper transparency in percent. 100 is a fully opaque picture; 100 is the default. */
+    public int wallpaperOpacity() {
+        int value = prefs.getInt(KEY_WALLPAPER_OPACITY, 100);
+        return value < 10 ? 10 : (value > 100 ? 100 : value);
+    }
+
+    public void setWallpaperOpacity(int percent) {
+        int clamped = percent < 10 ? 10 : (percent > 100 ? 100 : percent);
+        prefs.edit().putInt(KEY_WALLPAPER_OPACITY, clamped).apply();
+    }
+
+    /**
+     * The colour layer drawn over a wallpaper. On by default: it is what keeps a bright photo
+     * readable. Off means the picture is shown untouched and the panels fall back to glass.
+     */
+    public boolean wallpaperScrim() {
+        return prefs.getBoolean(KEY_WALLPAPER_SCRIM, true);
+    }
+
+    public void setWallpaperScrim(boolean enabled) {
+        prefs.edit().putBoolean(KEY_WALLPAPER_SCRIM, enabled).apply();
     }
 
     public void setWallpaperMode(String mode) {
@@ -562,6 +587,81 @@ public final class Store {
         } catch (Exception e) {
             return "could not write report: " + e.getMessage();
         }
+    }
+
+    // ------------------------------------------------------------ settings backup
+
+    /**
+     * Every stored preference with its type, so a backup can put the app back exactly as it was.
+     * Used by {@link Backup} before an action that changes more than the screen the user is on.
+     */
+    public java.util.Map<String, String> snapshot() {
+        java.util.Map<String, String> out = new java.util.TreeMap<String, String>();
+        for (java.util.Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+            Object value = entry.getValue();
+            if (value instanceof String) {
+                out.put(entry.getKey(), "S|" + value);
+            } else if (value instanceof Integer) {
+                out.put(entry.getKey(), "I|" + value);
+            } else if (value instanceof Boolean) {
+                out.put(entry.getKey(), "B|" + value);
+            } else if (value instanceof Long) {
+                out.put(entry.getKey(), "L|" + value);
+            } else if (value instanceof Float) {
+                out.put(entry.getKey(), "F|" + value);
+            } else if (value instanceof Set) {
+                Set<?> set = (Set<?>) value;
+                StringBuilder joined = new StringBuilder();
+                for (Object item : set) {
+                    if (joined.length() > 0) {
+                        joined.append('\u0001');
+                    }
+                    joined.append(String.valueOf(item));
+                }
+                out.put(entry.getKey(), "SS|" + joined);
+            }
+        }
+        return out;
+    }
+
+    /** Writes a snapshot back, replacing the current preferences in one synchronous commit. */
+    public void restore(java.util.Map<String, String> data) {
+        if (data == null) {
+            return;
+        }
+        SharedPreferences.Editor editor = prefs.edit().clear();
+        for (java.util.Map.Entry<String, String> entry : data.entrySet()) {
+            String encoded = entry.getValue();
+            int split = encoded.indexOf('|');
+            if (split <= 0) {
+                continue;
+            }
+            String type = encoded.substring(0, split);
+            String value = encoded.substring(split + 1);
+            try {
+                if ("S".equals(type)) {
+                    editor.putString(entry.getKey(), value);
+                } else if ("I".equals(type)) {
+                    editor.putInt(entry.getKey(), Integer.parseInt(value));
+                } else if ("B".equals(type)) {
+                    editor.putBoolean(entry.getKey(), Boolean.parseBoolean(value));
+                } else if ("L".equals(type)) {
+                    editor.putLong(entry.getKey(), Long.parseLong(value));
+                } else if ("F".equals(type)) {
+                    editor.putFloat(entry.getKey(), Float.parseFloat(value));
+                } else if ("SS".equals(type)) {
+                    Set<String> set = new HashSet<String>();
+                    for (String item : value.split("\u0001")) {
+                        if (item.length() > 0) {
+                            set.add(item);
+                        }
+                    }
+                    editor.putStringSet(entry.getKey(), set);
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        editor.commit();
     }
 
     public static List<String> lines(String text) {

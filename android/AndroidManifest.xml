@@ -79,6 +79,8 @@
             android:screenOrientation="landscape" />
         <activity android:name="com.debloattv.app.BootLogoActivity" android:exported="false"
             android:screenOrientation="landscape" />
+        <activity android:name="com.debloattv.app.BackupActivity" android:exported="false"
+            android:screenOrientation="landscape" />
         <activity android:name="com.debloattv.app.ThemeActivity" android:exported="false" />
         <activity android:name="com.debloattv.app.DebloatActivity" android:exported="false" />
         <activity android:name="com.debloattv.app.SpeedupActivity" android:exported="false" />

@@ -219,8 +219,9 @@ public class BootLogoActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Write " + partition.name + "?")
                 .setMessage("This overwrites " + partition.path + " with " + image.getName()
-                        + " (" + BootLogo.describe(image) + ").\n\nA backup exists at "
-                        + BootLogo.backupFile(partition).getName() + ". If the logo disappears or "
+                        + " (" + BootLogo.describe(image) + ").\n\nA full partition backup exists at "
+                        + BootLogo.backupFile(partition).getName()
+                        + ", and your app settings are snapshotted first. If the logo disappears or "
                         + "the TV stops booting, restore it from this screen with `adb` or a root "
                         + "shell.\n\nType WRITE to continue.")
                 .setView(input)
@@ -231,6 +232,7 @@ public class BootLogoActivity extends Activity {
                             append("Nothing written: the confirmation did not match.");
                             return;
                         }
+                        Backup.safety(store, "boot logo write");
                         run("Writing " + partition.path + "…", new Task() {
                             @Override
                             public String run() {

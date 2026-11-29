@@ -52,6 +52,10 @@ public class ThemeActivity extends Activity {
     private final List<TextView> categoryChips = new ArrayList<TextView>();
     private final List<TextView> orderChips = new ArrayList<TextView>();
     private final List<TextView> glassChips = new ArrayList<TextView>();
+    private final List<TextView> opacityChips = new ArrayList<TextView>();
+    private final List<TextView> scrimChips = new ArrayList<TextView>();
+    private int wallpaperOpacity = 100;
+    private boolean wallpaperScrim = true;
     private final List<ThemeProfile> profiles = new ArrayList<ThemeProfile>();
     private LinearLayout profilesBox;
     private TextView profileStatus;
@@ -113,6 +117,8 @@ public class ThemeActivity extends Activity {
         onlineCategory = store.onlineCategory();
         mode = store.wallpaperMode();
         glassStyle = store.glassStyle();
+        wallpaperOpacity = store.wallpaperOpacity();
+        wallpaperScrim = store.wallpaperScrim();
         // The current look becomes an exportable profile the first time this screen is opened.
         Profiles.seedCurrent(store);
 
@@ -122,6 +128,7 @@ public class ThemeActivity extends Activity {
 
         buildPreview(root);
         buildMode(root);
+        buildWallpaperOptions(root);
         buildGlass(root);
         buildBundled(root);
         buildColour(root, "Accent colour", false);
@@ -151,6 +158,13 @@ public class ThemeActivity extends Activity {
             @Override
             public void onClick(View v) {
                 confirmReset();
+            }
+        });
+        Ui.button(this, actions, "Backups", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new android.content.Intent(ThemeActivity.this,
+                        BackupActivity.class));
             }
         });
 
@@ -1289,6 +1303,65 @@ public class ThemeActivity extends Activity {
         });
     }
 
+    // ---------------------------------------------------------------- wallpaper transparency
+
+    private void buildWallpaperOptions(LinearLayout root) {
+        Ui.section(this, root, "Wallpaper transparency");
+        Ui.text(this, root,
+                "A wallpaper is drawn at full opacity by default. A lower percentage lets the theme "
+                        + "colour show through it. The background colour layer sits on top of the "
+                        + "picture and keeps text readable; switch it off to see the picture exactly "
+                        + "as it is — every panel, tile and card then uses the transparent glass "
+                        + "finish instead of a solid colour.",
+                Ui.MUTED, 12);
+        LinearLayout opacityRow = Ui.row(this, root);
+        int[] steps = {100, 90, 75, 50, 25};
+        for (final int step : steps) {
+            TextView chip = Ui.chip(this, opacityRow, step + "%", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    wallpaperOpacity = step;
+                    styleWallpaperChips();
+                }
+            });
+            chip.setTag(step);
+            chip.setContentDescription("Wallpaper opacity " + step + " percent");
+            opacityChips.add(chip);
+        }
+
+        Ui.section(this, root, "Background colour");
+        Ui.text(this, root,
+                "On: the theme colour is laid over the picture (white frost on a light theme, smoke "
+                        + "on a dark one). Off: no colour layer at all, so the picture is untouched.",
+                Ui.MUTED, 12);
+        LinearLayout scrimRow = Ui.row(this, root);
+        addScrim(scrimRow, true, "On");
+        addScrim(scrimRow, false, "Off · glass only");
+        styleWallpaperChips();
+    }
+
+    private void addScrim(LinearLayout row, final boolean enabled, String label) {
+        TextView chip = Ui.chip(this, row, label, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                wallpaperScrim = enabled;
+                styleWallpaperChips();
+            }
+        });
+        chip.setTag(enabled);
+        chip.setContentDescription("Background colour over wallpaper: " + label);
+        scrimChips.add(chip);
+    }
+
+    private void styleWallpaperChips() {
+        for (TextView chip : opacityChips) {
+            Ui.styleChip(chip, ((Integer) chip.getTag()) == wallpaperOpacity);
+        }
+        for (TextView chip : scrimChips) {
+            Ui.styleChip(chip, ((Boolean) chip.getTag()) == wallpaperScrim);
+        }
+    }
+
     // ---------------------------------------------------------------- glass finish
 
     private void buildGlass(LinearLayout root) {
@@ -1435,6 +1508,20 @@ public class ThemeActivity extends Activity {
         if (selectedProfile == null) {
             return;
         }
+        Ui.caution(this, "Apply " + selectedProfile.name + "?",
+                "This replaces the current colours, wallpaper choice, opacity, glass finish and "
+                        + "widget choices with the profile's. A settings backup of the current look "
+                        + "is written first, so Settings backup can undo it.",
+                "Apply", new Runnable() {
+                    @Override
+                    public void run() {
+                        doApplyProfile();
+                    }
+                });
+    }
+
+    private void doApplyProfile() {
+        Backup.safety(store, "profile apply " + selectedProfile.name);
         String issue = Profiles.apply(this, store, selectedProfile);
         if (issue != null) {
             Toast.makeText(this, issue, Toast.LENGTH_LONG).show();
@@ -1527,6 +1614,22 @@ public class ThemeActivity extends Activity {
     // ---------------------------------------------------------------- actions
 
     private void save() {
+        Ui.caution(this, "Save this appearance?",
+                "This applies the background mode, colours, gradient, glass finish, wallpaper "
+                        + "opacity, background colour layer, weather interval and widget choices to "
+                        + "the clean home.\n\nA settings backup of the current look is written first, "
+                        + "so Settings backup can undo it.",
+                "Save", new Runnable() {
+                    @Override
+                    public void run() {
+                        doSave();
+                    }
+                });
+    }
+
+    private void doSave() {
+        // Taken before the first write: the backup must hold the state the user arrived with.
+        Backup.safety(store, "theme save");
         background = Theme.parse(backgroundHex.getText().toString(), background);
         accent = Theme.parse(accentHex.getText().toString(), accent);
         store.setName(nameField.getText().toString().trim());
@@ -1540,13 +1643,16 @@ public class ThemeActivity extends Activity {
         store.setOnlineCategory(onlineCategory);
         store.setWallpaperMode(mode);
         store.setGlassStyle(glassStyle);
+        store.setWallpaperOpacity(wallpaperOpacity);
+        store.setWallpaperScrim(wallpaperScrim);
         android.util.Log.i("DebloatTV", "theme: saved mode=" + mode
                 + " background=" + Theme.hex(background) + " accent=" + Theme.hex(accent)
                 + " gradient=" + Gradient.format(stops) + " at " + gradientAngle + "°"
                 + " weather every " + weatherInterval + " min"
                 + " rotate every " + rotateMinutes + " min " + rotateOrder
                 + " online " + onlineCategory);
-        Toast.makeText(this, "Home theme saved", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Home theme saved · previous settings backed up",
+                Toast.LENGTH_SHORT).show();
         finish();
     }
 
@@ -1571,13 +1677,18 @@ public class ThemeActivity extends Activity {
     private void confirmReset() {
         new AlertDialog.Builder(this)
                 .setTitle("Reset the home screen?")
-                .setMessage("This undoes every home change: colours, gradient, wallpaper, rotation "
-                        + "folder, widget choices and the name. Packages and animations are not touched.")
+                .setMessage(                "This undoes every home change: colours, gradient, wallpaper, rotation "
+                        + "folder, widget choices and the name. Packages and animations are not touched.\n\n"
+                        + "A settings backup is written first, so Settings backup can put this state "
+                        + "back.")
                 .setPositiveButton("Reset", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
+                        File saved = Backup.safety(store, "home reset");
                         store.resetHome();
                         Wallpapers.clear(ThemeActivity.this);
+                        android.util.Log.i("DebloatTV", "backup: safety copy before reset: "
+                                + (saved == null ? "FAILED" : saved.getName()));
                         android.util.Log.i("DebloatTV", "theme: home reset to defaults");
                         finish();
                     }

@@ -23,6 +23,10 @@ public final class ThemeProfile {
     public String gradient = "";
     public int angle = Gradient.DEFAULT_ANGLE;
     public String glass = GLASS_AUTO;
+    /** Wallpaper transparency in percent; 100 is fully opaque. */
+    public int opacity = 100;
+    /** Whether the theme colour layer is drawn over the wallpaper. */
+    public boolean scrim = true;
     public boolean clock = true;
     public boolean weather = true;
     public boolean ip;
@@ -48,6 +52,8 @@ public final class ThemeProfile {
         profile.gradient = store.gradientStopsRaw();
         profile.angle = store.gradientAngle();
         profile.glass = store.glassStyle();
+        profile.opacity = store.wallpaperOpacity();
+        profile.scrim = store.wallpaperScrim();
         profile.clock = store.showClock();
         profile.weather = store.showWeather();
         profile.ip = store.showIp();
@@ -68,6 +74,8 @@ public final class ThemeProfile {
                 : gradient);
         store.setGradientAngle(angle);
         store.setGlassStyle(glass);
+        store.setWallpaperOpacity(opacity);
+        store.setWallpaperScrim(scrim);
         store.setWallpaperMode(mode);
         store.setShowClock(clock);
         store.setShowWeather(weather);
@@ -89,6 +97,8 @@ public final class ThemeProfile {
         text.append("gradient=").append(gradient).append('\n');
         text.append("angle=").append(angle).append('\n');
         text.append("glass=").append(glass).append('\n');
+        text.append("opacity=").append(opacity).append('\n');
+        text.append("scrim=").append(scrim).append('\n');
         text.append("solid_wallpaper=").append(solidWallpaper == 0 ? "" : Theme.hex(solidWallpaper))
                 .append('\n');
         text.append("clock=").append(clock).append('\n');
@@ -132,6 +142,13 @@ public final class ThemeProfile {
                 }
             } else if ("glass".equals(key)) {
                 profile.glass = value.length() == 0 ? GLASS_AUTO : value;
+            } else if ("opacity".equals(key)) {
+                try {
+                    profile.opacity = Integer.parseInt(value);
+                } catch (NumberFormatException ignored) {
+                }
+            } else if ("scrim".equals(key)) {
+                profile.scrim = "true".equals(value);
             } else if ("solid_wallpaper".equals(key) && value.length() > 0) {
                 profile.solidWallpaper = Theme.parse(value, 0);
             } else if ("clock".equals(key)) {
