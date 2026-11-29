@@ -108,7 +108,8 @@ public class DiagnosticsActivity extends Activity {
         boolean ads = new Store(this).blockInAppAds();
         blocking.setText(on
                 ? "Active · " + TelemetryVpn.blocked.get() + " lookups answered NXDOMAIN since boot\n"
-                + Blocklist.activeCount(ads) + " domains active (telemetry "
+                + Blocklist.activeCount(ads, new Store(this).allowedDomains())
+                + " domains active (telemetry "
                 + Blocklist.telemetryCount() + " + in-app ads "
                 + (ads ? Blocklist.adsCount() : 0) + ")\n"
                 + "Foreground service, restarts after boot."

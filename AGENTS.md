@@ -414,3 +414,25 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
   off-device.
 - A caveat for the UI: a high PSS is a measurement, not a verdict. Say so in any text
   that shows it, or users will disable their launcher.
+
+## 26. Per-tracker blocking ticks (1.7.0)
+
+- Symptom that started this: on Fire OS 5 every package row in Debloat & telemetry is greyed, so a
+  remote user cannot tick anything there. That is the capability gate, not a focus bug - do not
+  "fix" it by enabling `pm disable-user` rows on firmware that refuses them.
+- The working control is "Trackers to block (one row per server)": one checkbox per telemetry
+  domain, ticked meaning blocked. `Store.allowedDomains()` holds the exceptions (`domains_allowed`),
+  `Blocklist.active(blockAds, allowed)` removes them, and `TelemetryVpn.open()` snapshots that set,
+  so a tick survives reboots through the same path as the rest of the blocking intent.
+- Reload once per edit group: `DebloatActivity` debounces `TelemetryVpn.reload()` 600 ms after the
+  last tick (`reloadVpn` runnable). Ticking 36 rows must not restart the tunnel 36 times. Any bulk
+  change (Block all trackers) clears the list first, then sets ticks with `updatingDomains` true so
+  the listeners do not write back mid-loop.
+- Status text must report what is blocked, not what the list holds: every count goes through
+  `Blocklist.activeCount(blockAds, allowedDomains)`.
+- `Ui.check` sets focusable/clickable explicitly. Never rely on the default for a tick box: a vendor
+  theme overriding widget focus is exactly the class of bug the remote user reports as "cannot
+  select anything".
+- `Blocklist` stays Android-free, so the allow-list logic is testable off-device with
+  `javac Blocklist.java Check.java`; cover 120/36, one allowed domain (119/35), ads domains with the
+  ads toggle off, unknown entries, an all-allowed list, and suffix matching for allowed subdomains.

@@ -149,6 +149,11 @@ public final class Ui {
         box.setPadding(dp(activity, 14), dp(activity, 10), dp(activity, 14), dp(activity, 10));
         box.setBackgroundResource(R.drawable.row_bg);
         box.setButtonTintList(null);
+        // A tick box the remote cannot reach is useless: make it focusable explicitly instead of
+        // relying on the widget default, which a vendor theme can override.
+        box.setFocusable(true);
+        box.setFocusableInTouchMode(true);
+        box.setClickable(true);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.bottomMargin = dp(activity, 6);

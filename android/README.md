@@ -98,6 +98,10 @@ not repeatedly open sockets; pressing **Run** forces a fresh probe.
    - Status text: active/inactive, blocked vs forwarded lookup counters, last blocked host, last
      error, and how many domains are currently active (`Blocklist.activeCount`).
    - **Start blocking / Stop blocking**; VPN consent is requested only when starting.
+   - **Trackers to block (one row per server)** — a checkbox per telemetry domain (36, all ticked),
+     which is the blocking control that works everywhere, including Fire OS 5. Unticking a row adds
+     that domain to a stored allow-list; the sinkhole reloads once, 600 ms after the last change,
+     and the VPN reads the list when it opens. *Block all trackers* clears it.
 2. **Telemetry blocking** — a summary of what the sinkhole covers.
 3. **DNS resolution** — a check that a blocklisted name resolves to NXDOMAIN and a normal name does
    not, so you can see the tunnel working rather than trust a status line.
@@ -512,6 +516,7 @@ device, Android version and the readings, which is what a bug report needs.
 
 | Version | versionCode | Summary |
 | --- | --- | --- |
+| 1.7.0 | 21 | Per-tracker ticks that work without package control: a stored domain allow-list the DNS sinkhole honours |
 | 1.6.0 | 20 | *Bloat & memory* screen: 24 suggestions filtered to installed packages, reversible disable, RAM ranking from `dumpsys meminfo` |
 | 1.5.0 | 19 | Sample wallpapers bundled into the APK; copy to `Pictures/DebloatTV`; *Use device Pictures folder* |
 | 1.4.1 | 18 | Blocklist split into 36 telemetry + 84 ad domains; *Block ads inside apps* with live reload |

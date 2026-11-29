@@ -31,6 +31,7 @@ public final class Store {
     private static final String KEY_WEATHER_INTERVAL = "weather_interval_minutes";
     private static final String KEY_WALLPAPER_MODE = "wallpaper_mode";
     private static final String KEY_BLOCK_IN_APP_ADS = "block_in_app_ads";
+    private static final String KEY_ALLOWED_DOMAINS = "domains_allowed";
     private static final String KEY_GRADIENT_START = "home_gradient_start";
     private static final String KEY_GRADIENT_END = "home_gradient_end";
     private static final String KEY_ROTATE_FOLDER = "wallpaper_rotate_folder";
@@ -367,6 +368,37 @@ public final class Store {
 
     public void setBlockInAppAds(boolean enabled) {
         prefs.edit().putBoolean(KEY_BLOCK_IN_APP_ADS, enabled).apply();
+    }
+
+    /**
+     * Domains the user chose to let through. Ticking a tracker off on the Debloat screen stores it
+     * here; everything else in {@link Blocklist} stays blocked. Empty means "block all of them".
+     */
+    public Set<String> allowedDomains() {
+        return new HashSet<String>(prefs.getStringSet(KEY_ALLOWED_DOMAINS, new HashSet<String>()));
+    }
+
+    public boolean isDomainAllowed(String domain) {
+        return domain != null && prefs.getStringSet(KEY_ALLOWED_DOMAINS, new HashSet<String>())
+                .contains(domain);
+    }
+
+    public void setDomainAllowed(String domain, boolean allowed) {
+        if (domain == null || domain.length() == 0) {
+            return;
+        }
+        Set<String> current = allowedDomains();
+        if (allowed) {
+            current.add(domain);
+        } else {
+            current.remove(domain);
+        }
+        prefs.edit().putStringSet(KEY_ALLOWED_DOMAINS, current).apply();
+    }
+
+    /** Puts every tracker back on the blocklist. */
+    public void clearAllowedDomains() {
+        prefs.edit().remove(KEY_ALLOWED_DOMAINS).apply();
     }
 
     /** Tick state of a debloat row, so the list looks the same after a restart. */

@@ -27,6 +27,7 @@ import java.util.Set;
 public class DebloatActivity extends Activity {
 
     private final List<CheckBox> boxes = new ArrayList<CheckBox>();
+    private final List<CheckBox> domainBoxes = new ArrayList<CheckBox>();
     private TextView log;
     private TextView vpnStatus;
     private Button runButton;
@@ -39,6 +40,17 @@ public class DebloatActivity extends Activity {
         public void run() {
             updateVpnStatus();
             handler.postDelayed(this, 2000);
+        }
+    };
+
+    /** Ticking several trackers in a row should reload the tunnel once, not once per tick. */
+    private final Runnable reloadVpn = new Runnable() {
+        @Override
+        public void run() {
+            if (TelemetryVpn.isRunning()) {
+                TelemetryVpn.reload(DebloatActivity.this);
+            }
+            updateVpnStatus();
         }
     };
 
@@ -88,7 +100,8 @@ public class DebloatActivity extends Activity {
                 store.setBlockInAppAds(checked);
                 android.util.Log.i("DebloatTV", "blocking: in-app ads " + (checked ? "on" : "off"));
                 append("In-app ads: " + (checked ? "blocked" : "allowed")
-                        + " · " + Blocklist.activeCount(checked) + " domains active.");
+                        + " · " + Blocklist.activeCount(checked, store.allowedDomains())
+                        + " domains active.");
                 if (store.blockingDesired() || TelemetryVpn.isRunning()) {
                     TelemetryVpn.reload(DebloatActivity.this);
                 }
@@ -110,12 +123,29 @@ public class DebloatActivity extends Activity {
                         + " off any other VPN first.",
                 Ui.MUTED, 12);
 
+        Ui.section(this, root, "Trackers to block (one row per server)");
+        Ui.text(this, root,
+                "These ticks work on every firmware, including this one: ticked means the sinkhole "
+                        + "answers that server with NXDOMAIN. Everything is ticked by default; untick a "
+                        + "row only if a service you need stops working. The package list further down is "
+                        + "a different thing and only runs where the firmware allows it.",
+                Ui.MUTED, 12);
+        buildDomains(root);
+
         log = Ui.log(this, root);
 
         buildSection(root, "Telemetry & advertising", Catalog.telemetry(), packageControlBlocked);
         buildSection(root, "Ads and home-screen content", Catalog.adsAndRecommendations(),
                 packageControlBlocked);
         buildSection(root, "Optional (off by default)", Catalog.optional(), packageControlBlocked);
+
+        if (packageControlBlocked) {
+            Ui.text(this, root,
+                    "The package ticks above stay greyed out because this firmware refuses package "
+                            + "changes. The tracker ticks near the top of this screen are the ones that "
+                            + "actually stop data leaving the box here, and they need no shell.",
+                    Ui.MUTED, 12);
+        }
 
         LinearLayout row = Ui.row(this, root);
         runButton = Ui.button(this, row, "Run selected", new View.OnClickListener() {
@@ -201,7 +231,8 @@ public class DebloatActivity extends Activity {
             String last = TelemetryVpn.lastBlocked == null || TelemetryVpn.lastBlocked.length() == 0
                     ? "—" : TelemetryVpn.lastBlocked;
             vpnStatus.setText("Active · " + TelemetryVpn.blocked.get() + " lookups blocked against "
-                    + Blocklist.activeCount(store.blockInAppAds()) + " domains (in-app ads "
+                    + Blocklist.activeCount(store.blockInAppAds(), store.allowedDomains())
+                    + " domains (in-app ads "
                     + (store.blockInAppAds() ? "on" : "off") + "), "
                     + TelemetryVpn.forwarded.get() + " forwarded · last: " + last);
             vpnButton.setText("Stop blocking");
@@ -215,12 +246,62 @@ public class DebloatActivity extends Activity {
             } else if (store.blockingDesired()) {
                 vpnStatus.setText("Set to run, waiting for the VPN slot (another VPN app may hold it).");
             } else {
-                vpnStatus.setText("Off · " + Blocklist.activeCount(store.blockInAppAds())
+                vpnStatus.setText("Off · " + Blocklist.activeCount(store.blockInAppAds(),
+                        store.allowedDomains())
                     + " telemetry/ad domains are not being blocked right now.");
             }
             vpnButton.setText("Start blocking");
         }
     }
+
+    /**
+     * One tick per telemetry server. This is the blocking control that works on Fire OS 5, where
+     * package control is refused: unticked means "allowed" and is stored in the allow-list the
+     * sinkhole reads when the tunnel opens.
+     */
+    private void buildDomains(LinearLayout root) {
+        List<String> domains = new ArrayList<String>(Blocklist.telemetry());
+        java.util.Collections.sort(domains);
+        domainBoxes.clear();
+        for (final String domain : domains) {
+            CheckBox box = Ui.check(this, root, domain, null, !store.isDomainAllowed(domain));
+            box.setTag(domain);
+            box.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(android.widget.CompoundButton button, boolean checked) {
+                    if (updatingDomains) {
+                        return;
+                    }
+                    store.setDomainAllowed(domain, !checked);
+                    append((checked ? "block " : "allow") + ": " + domain);
+                    android.util.Log.i("DebloatTV", "blocking: " + (checked ? "block " : "allow ")
+                            + domain + " (" + (Blocklist.telemetryCount()
+                            - store.allowedDomains().size()) + " telemetry domains ticked)");
+                    handler.removeCallbacks(reloadVpn);
+                    handler.postDelayed(reloadVpn, 600);
+                }
+            });
+            domainBoxes.add(box);
+        }
+
+        LinearLayout row = Ui.row(this, root);
+        Ui.button(this, row, "Block all trackers", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                store.clearAllowedDomains();
+                updatingDomains = true;
+                for (CheckBox box : domainBoxes) {
+                    box.setChecked(true);
+                }
+                updatingDomains = false;
+                append("All " + Blocklist.telemetryCount() + " telemetry domains are blocked again.");
+                handler.removeCallbacks(reloadVpn);
+                handler.postDelayed(reloadVpn, 200);
+            }
+        });
+    }
+
+    private boolean updatingDomains;
 
     private void buildSection(LinearLayout root, String title, List<Catalog.Item> items,
                               boolean packageControlBlocked) {

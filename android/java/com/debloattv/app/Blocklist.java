@@ -193,11 +193,22 @@ public final class Blocklist {
 
     /** Domains active for the current user choice; this is the set the VPN matches against. */
     public static Set<String> active(boolean blockInAppAds) {
-        if (!blockInAppAds) {
-            return TELEMETRY_SET;
-        }
+        return active(blockInAppAds, Collections.<String>emptySet());
+    }
+
+    /**
+     * Same, minus the domains the user explicitly allowed. The per-tracker ticks on the Debloat
+     * screen write that allow-list, which is the only blocking control that works on a firmware
+     * without package control (Fire OS 5).
+     */
+    public static Set<String> active(boolean blockInAppAds, Set<String> allowed) {
         Set<String> all = new HashSet<String>(TELEMETRY_SET);
-        all.addAll(ADS_SET);
+        if (blockInAppAds) {
+            all.addAll(ADS_SET);
+        }
+        if (allowed != null && !allowed.isEmpty()) {
+            all.removeAll(allowed);
+        }
         return all;
     }
 
@@ -246,5 +257,10 @@ public final class Blocklist {
     /** Entries active for the choice, for the status line. */
     public static int activeCount(boolean blockInAppAds) {
         return telemetryCount() + (blockInAppAds ? adsCount() : 0);
+    }
+
+    /** Entries actually blocked, after the per-domain allow-list. */
+    public static int activeCount(boolean blockInAppAds, Set<String> allowed) {
+        return active(blockInAppAds, allowed).size();
     }
 }

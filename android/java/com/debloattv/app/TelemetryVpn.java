@@ -161,10 +161,12 @@ public class TelemetryVpn extends VpnService implements Runnable {
             return;
         }
         try {
-            boolean blockAds = new Store(this).blockInAppAds();
-            blocklist = Blocklist.active(blockAds);
+            Store store = new Store(this);
+            boolean blockAds = store.blockInAppAds();
+            blocklist = Blocklist.active(blockAds, store.allowedDomains());
             Log.i(TAG, "vpn: " + blocklist.size() + " domains active (in-app ads "
-                    + (blockAds ? "on" : "off") + ")");
+                    + (blockAds ? "on" : "off") + ", allowed by user "
+                    + store.allowedDomains().size() + ")");
 
             Builder builder = new Builder();
             builder.setSession("DebloatTV telemetry blocker");
