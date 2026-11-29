@@ -722,8 +722,7 @@ The repository's `AGENTS.md` is the authority; the rules that shape this app:
 - Report raw OS errors verbatim instead of smoothing them over, and say plainly what was verified on
   a device versus what was only compiled.
 
-No licence file is included in this repository; treat the code as all rights reserved unless the
-owner adds one.
+Released under the MIT licence; see `LICENSE` at the repository root for the full terms.
 
 ---
 
