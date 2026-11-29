@@ -528,6 +528,69 @@ main {
   max-width: 100%;
 }
 
+.tool-label {
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.pick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.picked-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+.picked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line-soft);
+  background: #0d0f14;
+}
+
+.picked-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.picked-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picked-sub {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.tool-note.ok {
+  color: var(--green);
+}
+
+.tool-note.bad {
+  color: #ff8d8d;
+}
+
+.tool-note.busy {
+  color: #ffb37a;
+}
+
 .tool textarea.field {
   min-height: 64px;
   line-height: 1.45;

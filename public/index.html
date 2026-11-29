@@ -72,26 +72,73 @@
               <h3>Upload to device</h3>
               <label for="uploadDir">Device folder</label>
               <input id="uploadDir" class="field" value="/sdcard/Download" spellcheck="false" autocomplete="off" />
-              <label for="uploadFiles">Files</label>
-              <input id="uploadFiles" class="file" type="file" multiple />
-              <label for="uploadFolder">Folders (sub-folders included)</label>
-              <input id="uploadFolder" class="file" type="file" webkitdirectory multiple />
-              <p class="tool-note" id="uploadPick">No files selected.</p>
+              <span class="tool-label">Files and folders</span>
+              <div class="pick-actions">
+                <button id="addFilesBtn" class="btn ghost tiny" type="button">Add files…</button>
+                <button id="addFolderBtn" class="btn ghost tiny" type="button">Add folder…</button>
+                <button id="clearUploadBtn" class="btn ghost tiny" type="button">Clear all</button>
+              </div>
+              <input id="uploadFiles" type="file" multiple hidden />
+              <input id="uploadFolder" type="file" webkitdirectory multiple hidden />
+              <p class="tool-note" id="uploadPick">Nothing selected yet.</p>
+              <ul class="picked-list" id="uploadTray"></ul>
+              <p class="tool-note">Sub-folders inside a picked folder are recreated on the device.</p>
               <button id="uploadBtn" class="btn primary" type="submit">Upload</button>
             </form>
 
             <form class="tool" id="downloadForm">
               <h3>Download from device</h3>
-              <label for="downloadPath">File or folder paths — one per line</label>
+              <label for="downloadPath">Device file or folder paths</label>
               <textarea
                 id="downloadPath"
                 class="field"
-                rows="3"
+                rows="2"
                 placeholder="/sdcard/DCIM/Camera&#10;/sdcard/Download/Shows"
                 spellcheck="false"
                 autocomplete="off"
               ></textarea>
+              <div class="pick-actions">
+                <button id="addPathBtn" class="btn ghost tiny" type="button">Add path</button>
+                <button id="clearPathsBtn" class="btn ghost tiny" type="button">Clear all</button>
+              </div>
+              <p class="tool-note" id="downloadPick">No paths queued yet.</p>
+              <ul class="picked-list" id="downloadTray"></ul>
               <button id="downloadBtn" class="btn primary" type="submit">Download</button>
+            </form>
+
+            <form class="tool" id="pairForm">
+              <h3>Pair a device (Android 11+)</h3>
+              <p class="tool-note">
+                Wireless debugging shows two ports. Pair with the address in the
+                <strong>Pair device with pairing code</strong> dialog, then connect with the ADB debugging address.
+              </p>
+              <label for="pairAddress">Pairing address</label>
+              <input
+                id="pairAddress"
+                class="field"
+                placeholder="192.168.1.20:37123"
+                spellcheck="false"
+                autocomplete="off"
+              />
+              <label for="pairCode">Pairing code</label>
+              <input
+                id="pairCode"
+                class="field"
+                placeholder="6 digits"
+                inputmode="numeric"
+                maxlength="6"
+                autocomplete="one-time-code"
+              />
+              <label for="pairConnect">Connect address (optional)</label>
+              <input
+                id="pairConnect"
+                class="field"
+                placeholder="192.168.1.20:5555"
+                spellcheck="false"
+                autocomplete="off"
+              />
+              <p class="tool-note" id="pairStatus"></p>
+              <button id="pairBtn" class="btn primary" type="submit">Pair and connect</button>
             </form>
 
             <div class="tool">
@@ -130,7 +177,7 @@
       <details class="panel help">
         <summary>Can't see your device? Enable ADB debugging</summary>
         <ol>
-          <li><strong>Android (11+):</strong> Settings → Developer options → <strong>Wireless debugging</strong>. Turn it on and accept the prompt when this computer connects.</li>
+          <li><strong>Android (11+):</strong> Settings → Developer options → <strong>Wireless debugging</strong>. Turn it on, then use the <strong>Pair a device</strong> card with the address and 6-digit code from “Pair device with pairing code”, and the ADB debugging address for connecting.</li>
           <li><strong>Android (older):</strong> Settings → Developer options → <strong>USB debugging</strong>, then run <span class="mono">adb tcpip 5555</span> on a USB connection and unplug the cable.</li>
           <li><strong>Fire TV / Firestick:</strong> Settings → My Fire TV → About, highlight <strong>Network</strong> and press select 7 times, then go to My Fire TV → Developer Options → <strong>ADB Debugging</strong> and turn it on.</li>
           <li>Keep the device on the same Wi-Fi or LAN as this computer.</li>

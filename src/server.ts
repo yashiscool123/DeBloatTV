@@ -4,6 +4,7 @@ import {
   adb,
   findAdb,
   getDeviceProps,
+  pairDevice,
   parseAdbDevices,
   serialFor,
   type AdbDevice,
@@ -150,7 +151,12 @@ async function connectTo(input: string): Promise<ConnectResult> {
   const connect = await adb(["connect", serial], 15_000);
   const connectOutput = [connect.stdout, connect.stderr].filter(Boolean).join("\n").trim();
 
-  if (/failed to connect|unable to connect|cannot connect|no route to host|connection refused/i.test(connectOutput)) {
+  if (/failed to connect|unable to connect|cannot connect|no route to host|connection refused|failed to authenticate/i.test(connectOutput)) {
+    // Android 11+ wireless debugging refuses a port that was never paired, and says
+    // so as an authentication failure rather than "connection refused".
+    const pairing = /authenticat/i.test(connectOutput)
+      ? " This port needs pairing first: open Wireless debugging → Pair device with pairing code and use the Pair a device form with the address and 6-digit code it shows."
+      : "";
     return {
       ok: false,
       serial,
@@ -158,7 +164,7 @@ async function connectTo(input: string): Promise<ConnectResult> {
       port,
       state: "unreachable",
       adbOutput: connectOutput,
-      message: `Could not reach ADB on ${serial}. Enable ADB debugging on the device (Android: Developer options → Wireless debugging; Fire TV: Settings → My Fire TV → Developer Options → ADB Debugging) and make sure it is on the same network.`,
+      message: `Could not reach ADB on ${serial}. Enable ADB debugging on the device (Android: Developer options → Wireless debugging; Fire TV: Settings → My Fire TV → Developer Options → ADB Debugging) and make sure it is on the same network.${pairing}`,
     };
   }
 
@@ -421,6 +427,47 @@ const server = Bun.serve({
 
       const results = await connectMany(targets);
       return json({ ok: results.every((result) => result.ok), results });
+    }
+
+    if (request.method === "POST" && path === "/api/pair") {
+      const body = (await request.json().catch(() => ({}))) as {
+        address?: unknown;
+        hostPort?: unknown;
+        code?: unknown;
+        connect?: unknown;
+      };
+
+      const address = String(body.address ?? body.hostPort ?? "").trim();
+      const code = String(body.code ?? "").trim();
+      const connectTarget = typeof body.connect === "string" ? body.connect.trim() : "";
+
+      if (!parseTarget(address)) {
+        return json({ error: "Enter the pairing address exactly as the device shows it, e.g. 192.168.1.20:37123." }, 400);
+      }
+      if (!/^\d{6}$/.test(code)) {
+        return json({ error: "The pairing code is the 6-digit number in the pairing dialog." }, 400);
+      }
+      if (connectTarget && !parseTarget(connectTarget)) {
+        return json({ error: "That connect address is not valid. Use host or host:port, e.g. 192.168.1.20:5555." }, 400);
+      }
+      if (!findAdb()) {
+        return json(
+          { error: "adb was not found. Install Android platform-tools, or set ADB_PATH, then reload this page." },
+          503,
+        );
+      }
+
+      const pairingTarget = parseTarget(address)!;
+      const pairingAddress = serialFor(pairingTarget.host, pairingTarget.port);
+      const paired = await pairDevice(pairingAddress, code);
+      if (!paired.ok) return json({ error: paired.message, output: paired.output }, 400);
+
+      const connect = connectTarget ? await connectTo(connectTarget) : null;
+      const message = connect
+        ? `${paired.message} ${connect.message}`
+        : `${paired.message} Now connect to the ADB debugging address shown on the device — that port is different from the pairing port.`;
+
+      return json({ ok: true, paired: true, message, output: paired.output, connect });
     }
 
     if (request.method === "POST" && path === "/api/disconnect") {

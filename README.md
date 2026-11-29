@@ -206,8 +206,9 @@ disabled until a device is connected.
 
 | Action | What it does | Where it goes |
 | --- | --- | --- |
-| **Upload** | Pushes the files **and/or folders** you pick to the device folder you enter (default `/sdcard/Download`). Picked sub-folders are recreated on the device. | On the device |
-| **Download** | Pulls one or more device files **or folders** (`adb pull`), one path per line; folders are pulled with their sub-folders. A single resulting file is offered to the browser automatically. | `storage\downloads\<timestamp>\` |
+| **Upload** | Pushes every file **and folder** you queue to the device folder you enter (default `/sdcard/Download`). Add files and folders as many times as you like; each pick adds to the queue, and picked sub-folders are recreated on the device. | On the device |
+| **Download** | Pulls every device file **and/or folder** you queue (`adb pull`); folders arrive with their sub-folders. A single resulting file is offered to the browser automatically. | `storage\downloads\<timestamp>\` |
+| **Pair a device** | Runs `adb pair` with the address and 6-digit code from *Wireless debugging → Pair device with pairing code*, then optionally connects to the ADB debugging address. Required before the first connection on Android 11+. | — |
 | **Device backup** | Runs `adb backup -apk -shared -all`, the full Android backup archive. | `storage\backups\device\*.ab` |
 | **App backup** | Pulls APKs with `pm path` + `adb pull` for the packages you list, or for every third-party app when the field is blank. | `storage\backups\apps\<timestamp>\<package>\` |
 
@@ -216,12 +217,16 @@ backup, a pulled photo and an APK all come back through the browser.
 
 Notes
 
-- Upload: pick individual files with **Files**, or a whole folder with **Folders**. Folder picks keep
-  their structure (`Shows/S01E01.mp4` lands in `<device folder>/Shows/S01E01.mp4`); the picked folder's
-  own name is not recreated, so choose the target folder first.
-- Download: enter one device path per line. Every path may be a file or a folder; folders arrive with
-  all their sub-folders. With several paths each one gets its own numbered folder under the download
-  folder, so same-named files do not collide.
+- Upload: **Add files…** and **Add folder…** append to one queue, so several files and several
+  folders can be selected in any order before a single upload. Every queue entry can be removed on
+  its own, **Clear all** empties it, and picking the same folder twice does not queue its files
+  again. Folder picks keep their structure (`Shows/S01E01.mp4` lands in
+  `<device folder>/Shows/S01E01.mp4`, including the picked folder's own name), and sub-folders are
+  created on the device as needed.
+- Download: type a device path and press Enter (or **Add path**) to queue it; several paths, files
+  and folders together, go out as one job. With more than one path each gets its own numbered folder
+  under the download folder, so same-named files do not collide. A path that fails is reported and
+  the remaining paths are still pulled.
 - The device path must be absolute, e.g. `/sdcard/Download` or `/storage/emulated/0/My Files/DCIM`.
   Spaces are allowed; paths are passed to `adb` as separate arguments and quoted for `adb shell`.
 - Device backups need confirmation on the device screen (“Now unlock your device and confirm the
@@ -287,9 +292,11 @@ deploy/uninstall actions, which are Windows-specific.
 
 1. Settings → About phone → tap *Build number* 7 times to unlock Developer options.
 2. Settings → System → Developer options → **Wireless debugging** → on.
-3. Keep the screen unlocked. On the first connection accept *Allow debugging?* on the device.
-   (If the device shows a pairing code dialog, pair once from another adb host; the app connects to
-   already-paired endpoints.)
+3. In the app's **Pair a device** card, enter the address and 6-digit code from *Pair device with
+   pairing code* and press **Pair and connect**. Pairing uses its own port, which differs from the
+   ADB debugging address shown on the same screen; put that address in the optional *Connect
+   address* field to connect straight away.
+4. Keep the screen unlocked, and accept *Allow debugging?* on the device when it asks.
 
 **Android 10 and older**
 
@@ -374,6 +381,18 @@ order, and `ok` is true only when every device connected.
 Body: `{ "hosts": ["192.168.1.27:5555", "R5CT1234ABC"] }`. Network addresses default to port
 `5555`; a serial without a port is passed to `adb disconnect` unchanged. Returns
 `{ "ok": bool, "results": [{ "serial": "…", "ok": bool, "output": "…" }] }`.
+
+### `POST /api/pair`
+
+```json
+{ "address": "192.168.1.20:37123", "code": "123456", "connect": "192.168.1.20:5555" }
+```
+
+`address` is the host:port from the *Pair device with pairing code* dialog and `code` is its 6-digit
+code; `connect` is optional and is connected with `adb connect` after a successful pair. Returns
+`{ "ok": true, "paired": true, "message": "…", "output": "<raw adb output>", "connect": <connect result or null> }`.
+A failure returns `400 { "error": "…", "output": "…" }` with the raw adb output preserved, so a
+rejected code, an unreachable pairing port and an adb too old for `pair` are distinguishable.
 
 ### `POST /api/files/upload`
 
@@ -531,7 +550,8 @@ do something it refuses.
 - Auto-scan covers the **first** non-virtual IPv4 adapter only; other subnets must be typed in.
 - Subnet sweeps are capped at `/24` and 1024 hosts per scan.
 - IPv4 only; IPv6 device addresses are not parsed.
-- ADB pairing (code entry) is not implemented — the app connects to already-paired endpoints.
+- Pairing runs `adb pair` through the local platform-tools, so it needs adb 30.0.0 or newer; older
+  adb builds report that instead of pairing. Pairing a device is one-time per computer.
 - Device paths for upload/download must be absolute (spaces are fine, shell metacharacters are not).
 - Device backups use the deprecated `adb backup` format; on Android 12+ and some Fire OS builds it
   produces nothing even after approval. App backups contain APKs, not private app data.

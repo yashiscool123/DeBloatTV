@@ -17,7 +17,13 @@ const state = {
   jobId: null,
   jobTimer: null,
   storage: [],
+  uploadItems: [],
+  downloadPaths: [],
+  pickSeq: 0,
 };
+
+const MAX_UPLOAD_FILES = 500;
+const MAX_DOWNLOAD_PATHS = 50;
 
 const escapeHtml = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -93,14 +99,55 @@ async function boot() {
   $("detailBody").addEventListener("click", onDetailClick);
   $("sessionList").addEventListener("click", onSessionClick);
   $("uploadForm").addEventListener("submit", doUpload);
-  $("uploadFiles").addEventListener("change", renderUploadPick);
-  $("uploadFolder").addEventListener("change", renderUploadPick);
+  $("addFilesBtn").addEventListener("click", () => $("uploadFiles").click());
+  $("addFolderBtn").addEventListener("click", () => $("uploadFolder").click());
+  $("uploadFiles").addEventListener("change", (event) => {
+    addUploadPick(event.target.files, "files");
+    event.target.value = "";
+  });
+  $("uploadFolder").addEventListener("change", (event) => {
+    addUploadPick(event.target.files, "folder");
+    event.target.value = "";
+  });
+  $("clearUploadBtn").addEventListener("click", () => {
+    state.uploadItems = [];
+    renderUploadPick();
+  });
+  $("uploadTray").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-remove-upload]");
+    if (!button) return;
+    state.uploadItems = state.uploadItems.filter((item) => item.id !== button.dataset.removeUpload);
+    renderUploadPick();
+  });
   $("downloadForm").addEventListener("submit", doDownload);
+  $("addPathBtn").addEventListener("click", () => {
+    addDownloadPaths($("downloadPath").value);
+    $("downloadPath").value = "";
+  });
+  $("downloadPath").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    addDownloadPaths(event.target.value);
+    event.target.value = "";
+  });
+  $("clearPathsBtn").addEventListener("click", () => {
+    state.downloadPaths = [];
+    renderDownloadPick();
+  });
+  $("downloadTray").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-remove-path]");
+    if (!button) return;
+    state.downloadPaths = state.downloadPaths.filter((path) => path !== button.dataset.removePath);
+    renderDownloadPick();
+  });
+  $("pairForm").addEventListener("submit", doPair);
   $("backupDeviceBtn").addEventListener("click", doDeviceBackup);
   $("backupAppsBtn").addEventListener("click", doAppBackup);
 
   state.statusTimer = setInterval(refreshStatus, 5000);
   renderTools();
+  renderUploadPick();
+  renderDownloadPick();
   await refreshStatus();
   await loadStorage();
   await startScan();
@@ -480,8 +527,10 @@ async function startJobRequest(path, options) {
     clearInterval(state.jobTimer);
     state.jobTimer = setInterval(pollJob, 800);
     await pollJob();
+    return true;
   } catch (error) {
     setJobStatus(error.message, "error");
+    return false;
   }
 }
 
@@ -515,43 +564,81 @@ async function pollJob() {
   }
 }
 
-/** Every file picked through the file picker and the folder picker, with its
- *  path inside the picked folder ("Shows/S01/movie.mp4"). */
-function pickedUploads() {
-  const files = [...($("uploadFiles").files || []), ...($("uploadFolder").files || [])];
-  const seen = new Set();
-  const picked = [];
-  for (const file of files) {
-    const relPath = file.webkitRelativePath || file.name;
-    const key = `${relPath}:${file.size}:${file.lastModified}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    picked.push({ file, relPath });
-  }
-  return picked;
-}
+const uploadKey = ({ file, relPath }) => `${relPath}:${file.size}:${file.lastModified}`;
 
-function renderUploadPick() {
-  const target = $("uploadPick");
-  if (!target) return;
-
-  const picked = pickedUploads();
+/**
+ * Each pick appends to the queue instead of replacing it, so several files and
+ * several folders can be selected before one upload. Picking the same folder
+ * twice cannot duplicate files that are already queued.
+ */
+function addUploadPick(fileList, source) {
+  const picked = [...(fileList || [])].filter((file) => file && file.size > 0);
   if (picked.length === 0) {
-    target.textContent = "No files selected.";
+    if (fileList && fileList.length > 0) setJobStatus("Empty files were skipped — nothing to upload.", "error");
     return;
   }
 
-  const folders = new Set(
-    picked.map(({ relPath }) => relPath.split("/").slice(0, -1).join("/")).filter(Boolean),
-  );
-  const total = picked.reduce((sum, { file }) => sum + file.size, 0);
-  target.textContent = [
-    `${picked.length} file${picked.length === 1 ? "" : "s"} (${formatBytes(total)})`,
-    folders.size ? `in ${folders.size} folder${folders.size === 1 ? "" : "s"}` : "",
-    "— sub-folders are recreated on the device.",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const queued = state.uploadItems.flatMap((item) => item.files);
+  const seen = new Set(queued.map(uploadKey));
+  const files = [];
+  let truncated = false;
+
+  for (const file of picked) {
+    if (queued.length + files.length >= MAX_UPLOAD_FILES) {
+      truncated = true;
+      break;
+    }
+    const entry = { file, relPath: file.webkitRelativePath || file.name };
+    const key = uploadKey(entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    files.push(entry);
+  }
+
+  if (files.length === 0) {
+    setJobStatus("Those files are already queued.", "error");
+    return;
+  }
+
+  const label =
+    source === "folder"
+      ? [...new Set(files.map(({ relPath }) => relPath.split("/")[0]))].join(", ")
+      : `${files.length} file${files.length === 1 ? "" : "s"}`;
+  state.uploadItems.push({ id: `pick-${++state.pickSeq}`, label, files });
+  renderUploadPick();
+
+  if (truncated) {
+    setJobStatus(`Queued the first ${MAX_UPLOAD_FILES} files — upload at most ${MAX_UPLOAD_FILES} at a time.`, "error");
+  }
+}
+
+function renderUploadPick() {
+  const files = state.uploadItems.flatMap((item) => item.files);
+  const total = files.reduce((sum, entry) => sum + entry.file.size, 0);
+  const folders = new Set(files.map(({ relPath }) => relPath.split("/").slice(0, -1).join("/")).filter(Boolean));
+
+  $("uploadPick").textContent =
+    files.length === 0
+      ? "Nothing selected yet. Add files or folders as many times as you like."
+      : `${files.length} file${files.length === 1 ? "" : "s"} (${formatBytes(total)})${
+          folders.size ? ` in ${folders.size} folder${folders.size === 1 ? "" : "s"}` : ""
+        } — sub-folders are recreated on the device.`;
+  $("uploadBtn").textContent = files.length
+    ? `Upload ${files.length} file${files.length === 1 ? "" : "s"}`
+    : "Upload";
+
+  $("uploadTray").innerHTML = state.uploadItems
+    .map((item) => {
+      const bytes = item.files.reduce((sum, entry) => sum + entry.file.size, 0);
+      return `<li class="picked">
+        <span class="picked-main">
+          <span class="picked-name">${escapeHtml(item.label)}</span>
+          <span class="picked-sub">${item.files.length} file${item.files.length === 1 ? "" : "s"} · ${formatBytes(bytes)}</span>
+        </span>
+        <button class="btn ghost tiny" type="button" data-remove-upload="${escapeHtml(item.id)}">Remove</button>
+      </li>`;
+    })
+    .join("");
 }
 
 async function doUpload(event) {
@@ -559,25 +646,63 @@ async function doUpload(event) {
   const live = selectedSession();
   if (!live) return;
 
-  const picked = pickedUploads();
-  if (picked.length === 0) {
+  const files = state.uploadItems.flatMap((item) => item.files);
+  if (files.length === 0) {
     setJobStatus("Choose at least one file or folder to upload.", "error");
-    return;
-  }
-  if (picked.length > 500) {
-    setJobStatus(`Choose at most 500 files at a time (${picked.length} selected).`, "error");
     return;
   }
 
   const form = new FormData();
   form.append("serial", live.serial);
   form.append("remoteDir", $("uploadDir").value.trim() || "/sdcard/Download");
-  for (const { file, relPath } of picked) {
+  for (const { file, relPath } of files) {
     form.append("files", file, file.name);
     form.append("relativePaths", relPath);
   }
 
-  await startJobRequest("/api/files/upload", { method: "POST", body: form });
+  if (await startJobRequest("/api/files/upload", { method: "POST", body: form })) {
+    state.uploadItems = [];
+    renderUploadPick();
+  }
+}
+
+/** Queue several device paths; each line or Enter press adds one. */
+function addDownloadPaths(text) {
+  const entries = String(text ?? "")
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (entries.length === 0) return;
+
+  for (const entry of entries) {
+    if (state.downloadPaths.includes(entry)) continue;
+    if (state.downloadPaths.length >= MAX_DOWNLOAD_PATHS) {
+      setJobStatus(`Queue at most ${MAX_DOWNLOAD_PATHS} paths at a time.`, "error");
+      break;
+    }
+    state.downloadPaths.push(entry);
+  }
+  renderDownloadPick();
+}
+
+function renderDownloadPick() {
+  const paths = state.downloadPaths;
+  $("downloadPick").textContent =
+    paths.length === 0
+      ? "No paths queued yet. Add each device file or folder — paste several lines at once to queue them together."
+      : `${paths.length} path${paths.length === 1 ? "" : "s"} queued for one download job.${
+          paths.length > 1 ? " Each path lands in its own sub-folder." : ""
+        }`;
+  $("downloadBtn").textContent = paths.length > 1 ? `Download ${paths.length} paths` : "Download";
+
+  $("downloadTray").innerHTML = paths
+    .map(
+      (entry) => `<li class="picked">
+        <span class="picked-main"><span class="picked-name">${escapeHtml(entry)}</span></span>
+        <button class="btn ghost tiny" type="button" data-remove-path="${escapeHtml(entry)}">Remove</button>
+      </li>`,
+    )
+    .join("");
 }
 
 async function doDownload(event) {
@@ -585,25 +710,60 @@ async function doDownload(event) {
   const live = selectedSession();
   if (!live) return;
 
-  const remotePaths = $("downloadPath")
-    .value.split(/\r?\n/)
-    .map((entry) => entry.trim())
-    .filter(Boolean);
-
-  if (remotePaths.length === 0) {
-    setJobStatus("Enter one or more file or folder paths on the device, one per line.", "error");
-    return;
-  }
-  if (remotePaths.length > 50) {
-    setJobStatus(`Download at most 50 paths at a time (${remotePaths.length} entered).`, "error");
+  if (state.downloadPaths.length === 0) {
+    setJobStatus("Queue at least one device file or folder path.", "error");
     return;
   }
 
-  await startJobRequest("/api/files/download", {
+  const started = await startJobRequest("/api/files/download", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ serial: live.serial, remotePaths }),
+    body: JSON.stringify({ serial: live.serial, remotePaths: state.downloadPaths }),
   });
+
+  if (started) {
+    state.downloadPaths = [];
+    renderDownloadPick();
+  }
+}
+
+async function doPair(event) {
+  event.preventDefault();
+  const address = $("pairAddress").value.trim();
+  const code = $("pairCode").value.trim();
+  const connect = $("pairConnect").value.trim();
+  const target = $("pairStatus");
+  const show = (text, kind) => {
+    target.className = `tool-note ${kind}`;
+    target.textContent = text;
+  };
+
+  if (!address) {
+    show("Enter the address from the pairing dialog, e.g. 192.168.1.20:37123.", "bad");
+    return;
+  }
+  if (!/^\d{6}$/.test(code)) {
+    show("The pairing code is the 6-digit number shown in the pairing dialog.", "bad");
+    return;
+  }
+
+  $("pairBtn").disabled = true;
+  show(`Pairing with ${address}…`, "busy");
+
+  try {
+    const data = await api("/api/pair", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ address, code, connect: connect || undefined }),
+    });
+    show(data.message || "Paired.", "ok");
+    $("pairCode").value = "";
+    await refreshStatus();
+  } catch (error) {
+    show(error.message, "bad");
+  } finally {
+    $("pairBtn").disabled = false;
+  }
 }
 
 async function doDeviceBackup() {

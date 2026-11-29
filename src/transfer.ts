@@ -269,6 +269,7 @@ export function startUpload(serial: string, remoteDir: string, files: UploadInpu
       let pushed = 0;
       let bytes = 0;
       let lastDir = dir;
+      const failures: string[] = [];
 
       for (const [index, item] of files.entries()) {
         const rel = item.relPath.replace(/^\/+/, "");
@@ -284,7 +285,11 @@ export function startUpload(serial: string, remoteDir: string, files: UploadInpu
           // Recreate the picked folder structure on the device.
           const nested = await adb(["-s", serial, "shell", "mkdir", "-p", shellQuote(parent)], 60_000);
           if (!nested.ok) {
-            throw new Error(`Could not create ${parent}: ${nested.stderr || nested.stdout || "adb error"}`);
+            // One unwritable sub-folder must not abandon the rest of the batch.
+            const reason = nested.stderr || nested.stdout || "adb error";
+            log(`(${index + 1}/${files.length}) skipped ${rel}: could not create ${parent}: ${reason}`);
+            failures.push(`${rel} (could not create ${parent}: ${reason})`);
+            continue;
           }
           lastDir = parent;
         }
@@ -292,10 +297,22 @@ export function startUpload(serial: string, remoteDir: string, files: UploadInpu
         log(`(${index + 1}/${files.length}) pushing ${rel} (${formatSize(item.data.size)})`);
         const result = await adb(["-s", serial, "push", local, remote], PUSH_TIMEOUT_MS);
         if (!result.ok) {
-          throw new Error(`Upload of ${rel} failed: ${result.stderr || result.stdout || "adb error"}`);
+          const reason = result.stderr || result.stdout || "adb error";
+          log(`(${index + 1}/${files.length}) failed ${rel}: ${reason}`);
+          failures.push(`${rel} (${reason})`);
+          continue;
         }
         pushed += 1;
         bytes += item.data.size;
+      }
+
+      if (pushed === 0) {
+        throw new Error(`No files were uploaded. ${failures[0] ?? "adb rejected every push."}`);
+      }
+      if (failures.length > 0) {
+        return {
+          message: `Uploaded ${pushed} of ${files.length} file(s), ${formatSize(bytes)}, to ${dir}. ${failures.length} failed — first: ${failures[0]}`,
+        };
       }
 
       return { message: `Uploaded ${pushed} file(s), ${formatSize(bytes)}, to ${dir}.` };
@@ -319,6 +336,8 @@ export function startDownload(serial: string, remotePaths: string[]): Job {
     const target = join(DOWNLOAD_DIR, `${stamp()}-${crypto.randomUUID().slice(0, 4)}`);
     mkdirSync(target, { recursive: true });
 
+    const failures: string[] = [];
+
     for (const [index, remotePath] of paths.entries()) {
       // With several paths each one gets its own folder so same-named files
       // from different device folders do not overwrite each other.
@@ -332,9 +351,11 @@ export function startDownload(serial: string, remotePaths: string[]): Job {
       log(`(${index + 1}/${paths.length}) pulling ${remotePath}`);
       const result = await adb(["-s", serial, "pull", remotePath, dest], PULL_TIMEOUT_MS);
       if (!result.ok) {
-        throw new Error(
-          `${remotePath}: ${result.stderr || result.stdout || "adb pull failed. Check that the path exists on the device."}`,
-        );
+        // Keep pulling the remaining paths; report the misses at the end.
+        const reason = result.stderr || result.stdout || "adb pull failed";
+        log(`${remotePath}: ${reason}`);
+        failures.push(`${remotePath} (${reason})`);
+        continue;
       }
       if (result.stdout) log(result.stdout.trim());
     }
@@ -343,13 +364,20 @@ export function startDownload(serial: string, remotePaths: string[]): Job {
       .map((abs) => artifactFor(abs))
       .filter((artifact): artifact is Artifact => artifact !== null);
 
-    if (artifacts.length === 0) throw new Error("The device returned no files for that path.");
+    if (artifacts.length === 0) {
+      throw new Error(
+        failures.length > 0
+          ? `Nothing was downloaded. ${failures[0]}`
+          : "The device returned no files for that path. Check that the path exists on the device.",
+      );
+    }
 
     const total = artifacts.reduce((sum, artifact) => sum + artifact.size, 0);
     log(`Saved ${artifacts.length} file(s), ${formatSize(total)}`);
 
+    const missed = failures.length > 0 ? ` ${failures.length} path(s) failed — first: ${failures[0]}` : "";
     return {
-      message: `Downloaded ${artifacts.length} file(s) from ${paths.length} path${paths.length === 1 ? "" : "s"} into ${relative(STORAGE_DIR, target)}.`,
+      message: `Downloaded ${artifacts.length} file(s) from ${paths.length} path${paths.length === 1 ? "" : "s"} into ${relative(STORAGE_DIR, target)}.${missed}`,
       artifacts,
     };
   });

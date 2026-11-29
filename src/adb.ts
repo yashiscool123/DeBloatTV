@@ -183,6 +183,71 @@ export function serialFor(host: string, port = 5555): string {
   return `${host}:${port}`;
 }
 
+export type PairResult = {
+  ok: boolean;
+  paired: boolean;
+  message: string;
+  output: string;
+};
+
+/**
+ * Android 11+ wireless debugging pairs before it connects: `adb pair host:port code`
+ * on the port shown in the "Pair device with pairing code" dialog, then `adb connect`
+ * on the separate debugging port. `pair` needs platform-tools 30.0.0 or newer.
+ */
+export async function pairDevice(target: string, code: string, timeoutMs = 60_000): Promise<PairResult> {
+  const result = await adb(["pair", target, code], timeoutMs);
+  const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
+
+  if (result.missing) {
+    return { ok: false, paired: false, output, message: result.stderr || "adb was not found on this computer." };
+  }
+  if (result.timedOut) {
+    return {
+      ok: false,
+      paired: false,
+      output,
+      message: `Pairing with ${target} timed out. Keep the pairing dialog open on the device and use the port it shows.`,
+    };
+  }
+  if (/successfully paired/i.test(output)) {
+    return { ok: true, paired: true, output, message: `Paired with ${target}.` };
+  }
+  if (/wrong password|wrong code|invalid|incorrect/i.test(output)) {
+    return {
+      ok: false,
+      paired: false,
+      output,
+      message:
+        "The device rejected the pairing code. Reopen the \"Pair device with pairing code\" dialog and use the 6 digits it shows now — the code changes every time.",
+    };
+  }
+  if (/unknown command|unrecognized|usage: adb pair/i.test(output)) {
+    return {
+      ok: false,
+      paired: false,
+      output,
+      message: "This adb cannot pair. Update Android platform-tools to 30.0.0 or newer (see `adb version`).",
+    };
+  }
+  // A closed or wrong port answers with "protocol fault (couldn't read status message)"
+  // rather than a plain connection error, so both forms map to the same advice.
+  if (/failed to connect|unable to connect|cannot connect|refused|no route|timed out|protocol fault/i.test(output)) {
+    return {
+      ok: false,
+      paired: false,
+      output,
+      message: `Could not reach the pairing port on ${target}. Use the address and port from the "Pair device with pairing code" dialog — it is not the ADB debugging port.`,
+    };
+  }
+  return {
+    ok: false,
+    paired: false,
+    output,
+    message: output ? `Pairing failed: ${output}` : "Pairing failed and adb gave no reason.",
+  };
+}
+
 export type MdnsService = {
   name: string;
   service: string;
