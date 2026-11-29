@@ -116,6 +116,9 @@ not repeatedly open sockets; pressing **Run** forces a fresh probe.
 
 - **Performance actions**: clear system log buffers, stop background apps, trim app caches, disable
   UI animations (the previous scale values are backed up first), and `fstrim` the filesystem.
+- **Fine-tune memory** runs the safe rootless wins in one press — stop background apps, trim caches —
+  and reports the kernel's available RAM before and after (`296 MB → 438 MB` on the test stick).
+  Firmware that refuses `pm trim-caches` says so in the log instead of pretending.
 - **Reclaim storage**: shows what is actually using space and removes disposable files.
 - **One-time permissions (optional)**: explains the `pm grant` commands for `READ_LOGS` and
   `WRITE_SECURE_SETTINGS`, which Android only grants from a computer.
@@ -176,7 +179,21 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
   Pressing OK on a tile opens that app.
 - **Home** shows the app shelf; **Apps** shows the same apps as a grid (6 per row, scrolling);
   **Tools** shows Debloat & telemetry, Speedup & storage, Bloat & memory, Restore, Diagnostics,
-  Theme & weather and the Home settings action.
+  Theme & weather and the Home settings action, in its own scroll view so the second row is never
+  clipped on a 1080p screen.
+- **Contrast is measured, not assumed**: every text colour goes through a WCAG 2.1 contrast ratio
+  (`Theme.contrastRatio`) and is pushed until it clears 7:1 for body text or 4.5:1 for the accent,
+  against the surface it actually sits on. A white background therefore gets near-black text; the
+  hero banner is measured against its own colour wash; the rail and tiles are measured against the
+  glass fill, not the page behind it.
+- **Smoked glass** on the rail, tiles, stat cards and tool buttons: a translucent fill with a gentle
+  top sheen, a hairline edge and an accent ring on focus (`Glass`). The fill is 80% opaque so a
+  label is readable over any wallpaper or gradient, and it switches between smoked dark glass and
+  white frosted glass with the theme.
+- **Wallpaper-aware**: a picture's own average colour is sampled on a coarse grid and blended 30%
+  toward the theme background, so the background keeps a similar hue; the scrim is tinted with that
+  harmonised tone and the text colours are computed from it. The decoded picture is cached, and the
+  old bitmap is recycled as soon as the picture changes.
 - An optional widget strip: IP address, memory, storage, CPU, network name and live bandwidth. Any
   live reading turns on a 3 s refresh loop; with all of them off the screen is static and cheap.
 - Wallpaper driven by the theme settings: solid colour, gradient, one still picture, a rotating
@@ -539,6 +556,9 @@ device, Android version and the readings, which is what a bug report needs.
 
 | Version | versionCode | Summary |
 | --- | --- | --- |
+| 1.10.2 | 28 | Tools section scrolls, so every tool button stays on screen at 1080p |
+| 1.10.1 | 27 | Smoked-glass panels strong enough to guarantee label contrast over gradients and photos; hero text measured against its own wash |
+| 1.10.0 | 26 | WCAG contrast engine, glass surfaces, wallpaper-tone harmonisation, scaled icon bitmaps with teardown, and a one-press memory profile |
 | 1.9.2 | 25 | Landing on the Tools section now focuses the first tool control instead of the Home rail item |
 | 1.9.1 | 24 | One tile per app (moved between shelf and grid) with icons, labels and hero tints cached; DeBloatTV opens after every restart by default, switchable off from the app menu |
 | 1.9.0 | 23 | The home screen becomes a launcher — Amazon-style left rail plus an Apple-TV-style hero that follows focus — and gradients take up to five colours with per-stop percentages and eight directions |

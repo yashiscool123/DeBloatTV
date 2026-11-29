@@ -1,22 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Frosted glass on the app screens: translucent fill, soft top sheen, hairline edge.
+     Over the #0B0C10 page this reads as smoked glass; the focus ring stays the accent. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <solid android:color="#FF1D2029" />
+            <gradient android:angle="270" android:startColor="#4DFFFFFF"
+                android:endColor="#26FFFFFF" />
             <stroke android:width="2dp" android:color="#FFFF6A3D" />
-            <corners android:radius="10dp" />
+            <corners android:radius="14dp" />
         </shape>
     </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
-            <solid android:color="#FF232734" />
-            <corners android:radius="10dp" />
+            <gradient android:angle="270" android:startColor="#40FFFFFF"
+                android:endColor="#1FFFFFFF" />
+            <stroke android:width="1dp" android:color="#40FFFFFF" />
+            <corners android:radius="14dp" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#FF14161D" />
-            <corners android:radius="10dp" />
+            <gradient android:angle="270" android:startColor="#26FFFFFF"
+                android:endColor="#0DFFFFFF" />
+            <stroke android:width="1dp" android:color="#26FFFFFF" />
+            <corners android:radius="14dp" />
         </shape>
     </item>
 </selector>

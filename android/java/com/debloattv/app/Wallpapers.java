@@ -212,6 +212,43 @@ public final class Wallpapers {
         }
     }
 
+    /**
+     * The picture's own average colour, sampled on a coarse grid.
+     *
+     * <p>Used to tint the home scrim with the wallpaper instead of an unrelated flat colour, so the
+     * background keeps a similar hue while the foreground is measured against the result. Never
+     * allocates a scaled copy: it reads the bitmap the home is already showing.</p>
+     */
+    public static int averageColour(Bitmap bitmap) {
+        if (bitmap == null || bitmap.isRecycled() || bitmap.getWidth() == 0
+                || bitmap.getHeight() == 0) {
+            return Theme.DEFAULT_BACKGROUND;
+        }
+        int stepX = Math.max(1, bitmap.getWidth() / 48);
+        int stepY = Math.max(1, bitmap.getHeight() / 27);
+        long red = 0;
+        long green = 0;
+        long blue = 0;
+        int counted = 0;
+        for (int y = 0; y < bitmap.getHeight(); y += stepY) {
+            for (int x = 0; x < bitmap.getWidth(); x += stepX) {
+                int pixel = bitmap.getPixel(x, y);
+                if (((pixel >>> 24) & 0xFF) < 128) {
+                    continue;
+                }
+                red += (pixel >> 16) & 0xFF;
+                green += (pixel >> 8) & 0xFF;
+                blue += pixel & 0xFF;
+                counted++;
+            }
+        }
+        if (counted == 0) {
+            return Theme.DEFAULT_BACKGROUND;
+        }
+        return 0xFF000000 | ((int) (red / counted) << 16)
+                | ((int) (green / counted) << 8) | (int) (blue / counted);
+    }
+
     public static void clear(Context context) {
         Store store = new Store(context);
         String path = store.wallpaperPath();

@@ -5,7 +5,9 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -49,7 +51,8 @@ public class HomeActivity extends Activity {
     private static final String SELF = "com.debloattv.app";
     private static final int MAX_APPS = 200;
     private static final int GRID_COLUMNS = 6;
-    private static final int TILE_LABEL = 0xFFEDEEF2;
+    /** App icons are drawn once into this square, instead of keeping each APK's full-size icon. */
+    private static final int ICON_PX = 96;
 
     private static final int SECTION_HOME = 0;
     private static final int SECTION_APPS = 1;
@@ -81,6 +84,7 @@ public class HomeActivity extends Activity {
     private LinearLayout homeBody;
     private ScrollView appsScroller;
     private LinearLayout appsGrid;
+    private ScrollView toolsScroller;
     private LinearLayout toolsBody;
     private HorizontalScrollView shelfScroller;
     private LinearLayout appsRow;
@@ -106,9 +110,26 @@ public class HomeActivity extends Activity {
 
     private int background = Theme.DEFAULT_BACKGROUND;
     private int accent = Theme.DEFAULT_ACCENT;
-    private int primaryText = 0xFFEDEEF2;
-    private int secondaryText = 0xFF9AA0B0;
-    private int heroBase = Theme.DEFAULT_BACKGROUND;
+    /** The colour text actually sits on after the wallpaper scrim; all contrast maths uses it. */
+    private int surface = Theme.DEFAULT_BACKGROUND;
+    private int primaryText;
+    private int secondaryText;
+    /** The accent pushed until it clears AA on this surface, instead of trusting it to be bright. */
+    private int accentText = Theme.DEFAULT_ACCENT;
+    /** The accent measured against the glass fill, for text that sits on a panel. */
+    private int accentGlass = Theme.DEFAULT_ACCENT;
+    /** Text over a glass panel, which is a slightly lighter/darker surface than the page. */
+    private int onGlass = 0xFFF5F6FA;
+    private Drawable glass;
+    private View railView;
+    private int heroTint = Theme.DEFAULT_ACCENT;
+
+    /** One decoded wallpaper at a time, freed as soon as the picture changes or the screen goes. */
+    private Bitmap wallpaperBitmap;
+    private String wallpaperKey = "";
+    private final List<Bitmap> iconBitmaps = new ArrayList<Bitmap>();
+    /** Only rebuild the stats strip when the chosen widgets change; onResume runs this often. */
+    private String statsSignature;
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -154,6 +175,7 @@ public class HomeActivity extends Activity {
         buildScreen();
         applyTheme();
         loadApps();
+        styleTiles();
         updateBlockLine();
     }
 
@@ -200,24 +222,65 @@ public class HomeActivity extends Activity {
         super.onPause();
     }
 
+    @Override
+    protected void onDestroy() {
+        ticks.removeCallbacksAndMessages(null);
+        releaseWallpaper();
+        if (heroIcon != null) {
+            heroIcon.setImageDrawable(null);
+        }
+        for (Bitmap bitmap : iconBitmaps) {
+            if (bitmap != null && !bitmap.isRecycled()) {
+                bitmap.recycle();
+            }
+        }
+        iconBitmaps.clear();
+        iconCache.clear();
+        tintCache.clear();
+        labelCache.clear();
+        tiles.clear();
+        super.onDestroy();
+    }
+
     // ---------------------------------------------------------------- theme
 
     private void readTheme() {
         background = store.bgColor();
         accent = store.accentColor();
-        heroBase = Store.MODE_GRADIENT.equals(store.wallpaperMode())
-                ? Gradient.blend(store.gradientStops()) : background;
-        primaryText = Theme.primaryText(heroBase);
-        secondaryText = Theme.secondaryText(heroBase);
     }
 
+    /**
+     * Repaints everything for the current background.
+     *
+     * <p>Order matters: the surface is decided first (the wallpaper's own tone, harmonised with the
+     * theme), then every text colour is measured against it, then the background and the glass
+     * panels are drawn. That is what guarantees a readable clock on a white wallpaper and a visible
+     * accent on a bright one.</p>
+     */
     private void applyTheme() {
         root.setBackgroundColor(background);
+        surface = computeSurface();
+        primaryText = Theme.textOn(surface);
+        secondaryText = Theme.mutedOn(surface);
+        accentText = Theme.ensureContrast(accent, surface, 4.5);
+        onGlass = Glass.onGlass(surface);
+        accentGlass = Theme.ensureContrast(accent, Theme.composite(surface, Glass.tint(surface)), 4.5);
+        glass = Glass.panel(accentText, surface, Ui.dp(this, 16), getResources());
         applyBackground();
 
-        brand().setTextColor(accent);
+        if (railView != null) {
+            railView.setBackground(Glass.rail(surface));
+        }
+        brand().setTextColor(accentText);
         for (TextView item : navItems) {
-            item.setTextColor(accent);
+            item.setTextColor(accentGlass);
+            applyGlass(item);
+        }
+        for (View button : toolButtons) {
+            if (button instanceof TextView) {
+                ((TextView) button).setTextColor(accentGlass);
+            }
+            applyGlass(button);
         }
         clock.setTextColor(primaryText);
         date.setTextColor(secondaryText);
@@ -225,11 +288,92 @@ public class HomeActivity extends Activity {
         weatherLine.setTextColor(secondaryText);
         blockLine.setTextColor(secondaryText);
         appsEmpty.setTextColor(secondaryText);
-        shelfLabel.setTextColor(accent);
+        shelfLabel.setTextColor(accentText);
         if (hint != null) {
             hint.setTextColor(secondaryText);
         }
+        styleTiles();
         applyWidgetVisibility();
+        styleStats();
+        paintHero(heroTint);
+    }
+
+    /** Paints the glass backgrounds and label colour on the one set of app tiles. */
+    private void styleTiles() {
+        for (View tile : tiles) {
+            applyGlass(tile);
+            if (!(tile instanceof LinearLayout)) {
+                continue;
+            }
+            View label = ((LinearLayout) tile).getChildAt(1);
+            if (label instanceof TextView) {
+                ((TextView) label).setTextColor(onGlass);
+            }
+        }
+    }
+
+    /** A state list keeps its own bounds, so every view gets its own tiny copy. */
+    private void applyGlass(View view) {
+        if (view == null || glass == null) {
+            return;
+        }
+        android.graphics.drawable.Drawable.ConstantState state = glass.getConstantState();
+        if (state != null) {
+            view.setBackground(state.newDrawable());
+        }
+    }
+
+    /** The surface under the text: gradient middle, flat colour, or the wallpaper's harmonised tone. */
+    private int computeSurface() {
+        String mode = store.wallpaperMode();
+        if (Store.MODE_GRADIENT.equals(mode)) {
+            return Gradient.blend(store.gradientStops());
+        }
+        Bitmap picture = picture();
+        if (picture != null) {
+            // Similar colour: the wallpaper's average is pulled toward the theme background, so the
+            // picture never fights the palette, and the scrim/text are computed from that mix.
+            return Theme.harmonise(background, Wallpapers.averageColour(picture), 0.30f);
+        }
+        return background;
+    }
+
+    /** The one wallpaper bitmap for the current mode, decoded once and reused until it changes. */
+    private Bitmap picture() {
+        String mode = store.wallpaperMode();
+        String key;
+        if (Store.MODE_PICTURE.equals(mode)) {
+            key = store.wallpaperPath();
+        } else if (Store.MODE_ROTATE.equals(mode) || Store.MODE_ONLINE.equals(mode)) {
+            key = store.currentPicture();
+        } else {
+            releaseWallpaper();
+            return null;
+        }
+        if (key == null || key.length() == 0) {
+            releaseWallpaper();
+            return null;
+        }
+        if (key.equals(wallpaperKey) && wallpaperBitmap != null && !wallpaperBitmap.isRecycled()) {
+            return wallpaperBitmap;
+        }
+        releaseWallpaper();
+        wallpaperBitmap = Store.MODE_PICTURE.equals(mode)
+                ? Wallpapers.load(this) : Wallpapers.loadFile(key);
+        wallpaperKey = key;
+        return wallpaperBitmap;
+    }
+
+    /** Frees the decoded picture; the ImageView lets go of it first so nothing is drawn recycled. */
+    private void releaseWallpaper() {
+        if (wallpaper != null) {
+            wallpaper.setImageDrawable(null);
+        }
+        if (wallpaperBitmap != null && !wallpaperBitmap.isRecycled()) {
+            wallpaperBitmap.recycle();
+        }
+        wallpaperBitmap = null;
+        wallpaperKey = "";
     }
 
     private TextView brandView;
@@ -242,25 +386,22 @@ public class HomeActivity extends Activity {
     private void applyBackground() {
         String mode = store.wallpaperMode();
         if (Store.MODE_GRADIENT.equals(mode)) {
-            wallpaper.setImageDrawable(null);
+            releaseWallpaper();
             scrim.setBackground(new GradientBackdrop(store.gradientStops(),
                     store.gradientAngle()));
             return;
         }
-        Bitmap picture = null;
-        if (Store.MODE_PICTURE.equals(mode)) {
-            picture = Wallpapers.load(this);
-        } else if (Store.MODE_ROTATE.equals(mode) || Store.MODE_ONLINE.equals(mode)) {
-            picture = Wallpapers.loadFile(store.currentPicture());
-        }
+        Bitmap picture = picture();
         if (picture != null) {
             wallpaper.setImageBitmap(picture);
+            // The scrim is tinted with the wallpaper's own harmonised tone, so the left rail and the
+            // clock sit on a predictable surface while the picture keeps its character.
             scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{Theme.scrim(background, 0x99), Theme.scrim(background, 0x33),
-                            Theme.scrim(background, 0xB3), Theme.scrim(background, 0xF2)}));
+                    new int[]{Theme.scrim(surface, 0xF2), Theme.scrim(surface, 0xB8),
+                            Theme.scrim(surface, 0xD9), Theme.scrim(surface, 0xF5)}));
             return;
         }
-        wallpaper.setImageDrawable(null);
+        releaseWallpaper();
         if (Store.MODE_COLOUR.equals(mode)) {
             scrim.setBackgroundColor(background);
             return;
@@ -292,6 +433,17 @@ public class HomeActivity extends Activity {
         if (statsRow == null) {
             return;
         }
+        String signature = store.showIp() + "|" + store.showMemory() + "|" + store.showStorage()
+                + "|" + store.showCpu() + "|" + store.showNetwork() + "|" + store.showBandwidth();
+        if (signature.equals(statsSignature) && statsRow.getChildCount() > 0) {
+            // Same widgets: keep the views, restart the tick that onPause removed.
+            ticks.removeCallbacks(statsTick);
+            if (store.liveStatsVisible() && statsRow.getVisibility() == View.VISIBLE) {
+                ticks.postDelayed(statsTick, 3000);
+            }
+            return;
+        }
+        statsSignature = signature;
         statsRow.removeAllViews();
         statsRow.setVisibility(View.GONE);
         boolean any = false;
@@ -329,7 +481,7 @@ public class HomeActivity extends Activity {
     private void addStat(String label, String value) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.row_bg);
+        applyGlass(card);
         int pad = Ui.dp(this, 10);
         card.setPadding(pad, Ui.dp(this, 6), pad, Ui.dp(this, 6));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -341,7 +493,7 @@ public class HomeActivity extends Activity {
         name.setText(label.toUpperCase(Locale.US));
         name.setTextSize(9);
         name.setLetterSpacing(0.08f);
-        name.setTextColor(accent);
+        name.setTextColor(accentGlass);
         card.addView(name);
 
         TextView reading = new TextView(this);
@@ -378,6 +530,27 @@ public class HomeActivity extends Activity {
             } else if ("Bandwidth".equals(tag)) {
                 value.setText(Stats.bandwidth());
             }
+        }
+    }
+
+    /** Re-tints the existing stat cards in place, so a theme change never rebuilds them. */
+    private void styleStats() {
+        if (statsRow == null) {
+            return;
+        }
+        for (int i = 0; i < statsRow.getChildCount(); i++) {
+            View card = statsRow.getChildAt(i);
+            if (!(card instanceof LinearLayout)) {
+                continue;
+            }
+            LinearLayout group = (LinearLayout) card;
+            if (group.getChildCount() > 0 && group.getChildAt(0) instanceof TextView) {
+                ((TextView) group.getChildAt(0)).setTextColor(accentGlass);
+            }
+            if (group.getChildCount() > 1 && group.getChildAt(1) instanceof TextView) {
+                ((TextView) group.getChildAt(1)).setTextColor(primaryText);
+            }
+            applyGlass(card);
         }
     }
 
@@ -432,11 +605,8 @@ public class HomeActivity extends Activity {
         }
         String path = pictures.get(index).getAbsolutePath();
         store.setCurrentPicture(path, System.currentTimeMillis());
-        Bitmap picture = Wallpapers.loadFile(path);
-        if (picture == null) {
-            return;
-        }
-        wallpaper.setImageBitmap(picture);
+        // Re-read the theme: the new picture's own tone drives the scrim and the text contrast.
+        applyTheme();
         android.util.Log.i("DebloatTV", "wallpaper: now showing " + path);
     }
 
@@ -464,13 +634,10 @@ public class HomeActivity extends Activity {
                     return;
                 }
                 store.setCurrentPicture(file.getAbsolutePath(), System.currentTimeMillis());
-                final Bitmap picture = Wallpapers.loadFile(file.getAbsolutePath());
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        if (picture != null) {
-                            wallpaper.setImageBitmap(picture);
-                        }
+                        applyTheme();
                         android.util.Log.i("DebloatTV", "wallpaper: online " + chosen.category
                                 + " -> " + chosen.id);
                         ticks.postDelayed(rotateTick, store.rotateMinutes() * 60000L);
@@ -529,12 +696,13 @@ public class HomeActivity extends Activity {
     /** The Amazon-style left rail: brand, section list, then the clock and status. */
     private View rail() {
         LinearLayout rail = new LinearLayout(this);
+        railView = rail;
         rail.setOrientation(LinearLayout.VERTICAL);
         rail.setPadding(Ui.dp(this, 24), Ui.dp(this, 28), Ui.dp(this, 16), Ui.dp(this, 24));
 
         brandView = new TextView(this);
         brandView.setText("DebloatTV");
-        brandView.setTextColor(accent);
+        brandView.setTextColor(accentText);
         brandView.setTextSize(15);
         brandView.setAllCaps(true);
         brandView.setLetterSpacing(0.18f);
@@ -691,11 +859,15 @@ public class HomeActivity extends Activity {
         appsGrid.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
         appsScroller.addView(appsGrid);
 
+        toolsScroller = new ScrollView(this);
+        toolsScroller.setVerticalScrollBarEnabled(false);
+        toolsScroller.setVisibility(View.GONE);
+        bodies.addView(toolsScroller, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         toolsBody = new LinearLayout(this);
         toolsBody.setOrientation(LinearLayout.VERTICAL);
-        toolsBody.setVisibility(View.GONE);
-        bodies.addView(toolsBody, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        toolsBody.setPadding(0, 0, 0, Ui.dp(this, 12));
+        toolsScroller.addView(toolsBody);
         buildTools(toolsBody);
 
         hint = new TextView(this);
@@ -746,7 +918,7 @@ public class HomeActivity extends Activity {
         words.addView(heroSub);
 
         heroTag = new TextView(this);
-        heroTag.setTextColor(accent);
+        heroTag.setTextColor(accentText);
         heroTag.setTextSize(11);
         heroTag.setAllCaps(true);
         heroTag.setLetterSpacing(0.12f);
@@ -768,16 +940,26 @@ public class HomeActivity extends Activity {
         heroTitle.setText("DebloatTV");
         heroSub.setText("Debloat, de-telemetry and speed up this TV");
         heroTag.setText("Left rail · pick a section");
-        paintHero(accent);
+        paintHero(accentText);
     }
 
     /** Washes the banner in the focused app's own colour, the way the Apple TV top shelf does. */
     private void paintHero(int colour) {
+        heroTint = colour;
+        // Stay close to the surface so the large title and the muted subtitle keep their contrast;
+        // a pure icon colour can be bright enough to swallow white text.
+        int tint = Theme.mix(colour, surface, 0.5f);
         List<Gradient.Stop> wash = new ArrayList<Gradient.Stop>();
-        wash.add(new Gradient.Stop((colour & 0x00FFFFFF) | 0x73000000, 0));
-        wash.add(new Gradient.Stop((colour & 0x00FFFFFF) | 0x1F000000, 55));
-        wash.add(new Gradient.Stop((background & 0x00FFFFFF) | 0x59000000, 100));
+        wash.add(new Gradient.Stop((tint & 0x00FFFFFF) | 0x99000000, 0));
+        wash.add(new Gradient.Stop((tint & 0x00FFFFFF) | 0x40000000, 55));
+        wash.add(new Gradient.Stop((surface & 0x00FFFFFF) | 0xCC000000, 100));
         hero.setBackground(new GradientBackdrop(wash, 0, Ui.dp(this, 18)));
+        // Text is measured against the banner's own wash, not the page: the banner is where the
+        // icon colour lives, so it is the only place the contrast can be decided correctly.
+        int base = Theme.composite(surface, (tint & 0x00FFFFFF) | 0x99000000);
+        heroTitle.setTextColor(Theme.textOn(base));
+        heroSub.setTextColor(Theme.mutedOn(base));
+        heroTag.setTextColor(Theme.ensureContrast(accent, base, 4.5));
     }
 
     private void showHero(final ResolveInfo info) {
@@ -791,7 +973,13 @@ public class HomeActivity extends Activity {
         paintHero(tint(info));
     }
 
-    /** The app's icon, loaded from the package manager once per package. */
+    /**
+     * The app's icon, decoded once per package.
+     *
+     * <p>Launcher icons arrive at up to 192 px; a 44 dp tile shows 88 px on this screen. Each icon
+     * is drawn straight into a {@link #ICON_PX} square, which is a quarter of the pixels and is the
+     * bitmap released in {@link #onDestroy()}.</p>
+     */
     private Drawable icon(ResolveInfo info) {
         String pkg = info.activityInfo.packageName;
         Drawable cached = iconCache.get(pkg);
@@ -803,10 +991,35 @@ public class HomeActivity extends Activity {
             loaded = info.loadIcon(pm);
         } catch (Throwable ignored) {
         }
-        if (loaded != null) {
-            iconCache.put(pkg, loaded);
+        if (loaded == null) {
+            return null;
         }
-        return loaded;
+        Drawable small = shrink(loaded);
+        iconCache.put(pkg, small);
+        return small;
+    }
+
+    /** Draws a drawable into one small bitmap instead of keeping the package manager's copy. */
+    private Drawable shrink(Drawable icon) {
+        int width = icon.getIntrinsicWidth();
+        int height = icon.getIntrinsicHeight();
+        if (width <= 0 || height <= 0) {
+            width = ICON_PX;
+            height = ICON_PX;
+        }
+        try {
+            Bitmap bitmap = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bitmap);
+            float scale = Math.min(ICON_PX / (float) width, ICON_PX / (float) height);
+            canvas.translate((ICON_PX - width * scale) / 2f, (ICON_PX - height * scale) / 2f);
+            canvas.scale(scale, scale);
+            icon.setBounds(0, 0, width, height);
+            icon.draw(canvas);
+            iconBitmaps.add(bitmap);
+            return new BitmapDrawable(getResources(), bitmap);
+        } catch (Throwable ignored) {
+            return icon;
+        }
     }
 
     private String label(ResolveInfo info) {
@@ -827,7 +1040,7 @@ public class HomeActivity extends Activity {
         if (cached != null) {
             return cached;
         }
-        int colour = accent;
+        int colour = accentText;
         Drawable drawable = icon(info);
         if (drawable != null) {
             try {
@@ -954,7 +1167,7 @@ public class HomeActivity extends Activity {
         section = value;
         homeBody.setVisibility(value == SECTION_HOME ? View.VISIBLE : View.GONE);
         appsScroller.setVisibility(value == SECTION_APPS ? View.VISIBLE : View.GONE);
-        toolsBody.setVisibility(value == SECTION_TOOLS ? View.VISIBLE : View.GONE);
+        toolsScroller.setVisibility(value == SECTION_TOOLS ? View.VISIBLE : View.GONE);
         shelfLabel.setText(value == SECTION_APPS ? "All apps"
                 : value == SECTION_TOOLS ? "Tools" : "Your apps");
         for (int i = 0; i < navItems.size(); i++) {
@@ -1202,6 +1415,7 @@ public class HomeActivity extends Activity {
         firstTile = tiles.isEmpty() ? null : tiles.get(0);
         tilesPlaced = false;
         placeTiles(section == SECTION_APPS);
+        styleTiles();
 
         appCount = shown;
         if (shown == 0) {
@@ -1234,6 +1448,7 @@ public class HomeActivity extends Activity {
         tile.setFocusableInTouchMode(true);
         tile.setClickable(true);
         tile.setBackgroundResource(R.drawable.row_bg);
+        applyGlass(tile);
         tile.setPadding(Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 8));
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -1247,7 +1462,7 @@ public class HomeActivity extends Activity {
 
         TextView label = new TextView(this);
         label.setText(name);
-        label.setTextColor(TILE_LABEL);
+        label.setTextColor(onGlass);
         label.setTextSize(10);
         label.setGravity(Gravity.CENTER);
         label.setMaxLines(1);

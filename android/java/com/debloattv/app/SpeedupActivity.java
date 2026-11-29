@@ -71,6 +71,12 @@ public class SpeedupActivity extends Activity {
                 restoreAnimations();
             }
         });
+        Ui.button(this, runRow, "Fine-tune memory", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runMemoryProfile();
+            }
+        });
 
         Ui.section(this, root, "Reclaim storage");
         Ui.text(this, root,
@@ -226,6 +232,35 @@ public class SpeedupActivity extends Activity {
                 append("after: free storage " + Ui.bytes(Cleanup.freeBytes())
                         + ", RAM " + Ui.bytes(ramAfter)
                         + " (" + (ramAfter >= ramBefore ? "+" : "") + Ui.bytes(ramAfter - ramBefore) + ")");
+            }
+        }).start();
+    }
+
+    /**
+     * The safe, rootless memory wins in one press: stop background apps, trim caches, then report
+     * what the kernel says is free before and after. Nothing is disabled, killed by name, or faked:
+     * the numbers come from {@link Cleanup#availableRam}.
+     */
+    private void runMemoryProfile() {
+        append("\n— fine-tune memory —");
+        final long before = Cleanup.availableRam(this);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Shell shell = Access.get(SpeedupActivity.this, new Adb.Log() {
+                    @Override
+                    public void line(String text) {
+                        append(text);
+                    }
+                });
+                stopBackground(shell);
+                trimCaches(shell);
+                long after = Cleanup.availableRam(SpeedupActivity.this);
+                append("memory: " + Ui.bytes(before) + " -> " + Ui.bytes(after) + " available ("
+                        + (after >= before ? "+" : "") + Ui.bytes(after - before) + ")");
+                append("memory: the launcher frees its icon and wallpaper bitmaps when it leaves the "
+                        + "screen; Fire OS itself keeps the caches it needs, so a small number here "
+                        + "is not automatically a problem.");
             }
         }).start();
     }

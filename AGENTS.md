@@ -518,3 +518,40 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
 - `BootReceiver` schedules two home retries (8 s, 40 s) because Amazon's launcher can be drawn again
   after the first attempt; both stay inside the 4-minute boot window. The request codes are 11/12 so
   they cannot collide with the VPN retries.
+
+## 30. Glass, measured contrast, and launcher memory (1.10.x)
+
+- `Theme` now owns a WCAG 2.1 contrast engine: `luminance`/`contrastRatio` use the sRGB curve, and
+  `textOn`, `mutedOn` and `ensureContrast` push a colour until it clears 7:1 (body) or 4.5:1 (accent,
+  AA). Do not go back to `isLight(...) ? white : black` for anything a user has to read - a mid-grey
+  background passes that test and still fails AA. `isLight` (luminance > 0.42) is only a
+  light/dark-style switch now.
+- `HomeActivity.applyTheme()` measures the **surface** first: gradient middle, flat colour, or the
+  wallpaper's average colour harmonised 30% toward the theme background (`Theme.harmonise`). Text,
+  accent text, glass text and the hero's own text are all derived from that one value, which is why
+  a white theme really does get near-black text instead of white-on-white.
+- `Glass.panel(accent, surface, radiusPx, resources)` builds a state list per view (a shared
+  `StateListDrawable` keeps its own bounds and would draw 200 tiles at the last tile's size). The
+  fill is **80% opaque** on purpose: a 10% frost cannot promise a readable label over a bright
+  gradient or photo. Fill direction follows the surface (smoked dark vs white frosted), and the
+  focus ring is the accent raised against the panel fill, not the page.
+- `Glass.tint()` / `Glass.onGlass()` and `Theme.composite()` are the only places panel colour mixing
+  happens. `accentText` (against the page) and `accentGlass` (against the panel) are deliberately
+  different fields; using one for both is how a purple accent disappeared on a dark panel.
+- Wallpaper mode: `HomeActivity.picture()` caches exactly one decoded bitmap keyed by path, and
+  `releaseWallpaper()` clears the ImageView before recycling. Rotation and online wallpaper call
+  `applyTheme()` after storing the new path instead of setting the bitmap directly, so the scrim,
+  the text colours and the glass all follow the new picture.
+- Memory hygiene on this 895 MB stick: icons are drawn once into 96 px bitmaps (`ICON_PX`) and kept
+  in `iconBitmaps` for `onDestroy`, the stats strip rebuilds only when the widget set changes
+  (`statsSignature`) and is re-tinted in place otherwise, and `onDestroy` recycles the wallpaper,
+  every icon bitmap, clears all four caches and removes every handler callback. Measured: PSS
+  stayed 39-41 MB across four Home/MainActivity cycles; the launcher alone was 22.9 MB with 35 apps.
+- `SpeedupActivity` has a **Fine-tune memory** button: `stopBackground` + `trimCaches` + before/after
+  `Cleanup.availableRam`. On the reference stick that went 296 MB -> 438 MB available while
+  `pm trim-caches` was refused with `SecurityException: ... CLEAR_APP_CACHE` - quote that rather
+  than claiming caches were trimmed.
+- The Tools section lives in its own `ScrollView`. With `toolsBody` directly in the weighted frame,
+  the second row was clipped by the hint line at 1080p; the D-pad now scrolls it.
+- Shared screens use the glass `row_bg.xml`/`chip_bg.xml` (translucent gradient + hairline edge), so
+  checkboxes, buttons and chips match the launcher instead of staying flat cards.
