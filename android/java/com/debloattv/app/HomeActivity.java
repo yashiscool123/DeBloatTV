@@ -60,6 +60,8 @@ public class HomeActivity extends Activity {
     private static final int SECTION_HOME = 0;
     private static final int SECTION_APPS = 1;
     private static final int SECTION_TOOLS = 2;
+    /** The firmware's own settings screens, the Home-app picker and the boot controls. */
+    private static final int SECTION_SYSTEM = 3;
 
     private final Handler ticks = new Handler();
     private Store store;
@@ -91,6 +93,8 @@ public class HomeActivity extends Activity {
     private LinearLayout appsGrid;
     private ScrollView toolsScroller;
     private LinearLayout toolsBody;
+    private ScrollView systemScroller;
+    private LinearLayout systemBody;
     private HorizontalScrollView shelfScroller;
     private LinearLayout appsRow;
     private TextView appsEmpty;
@@ -98,6 +102,7 @@ public class HomeActivity extends Activity {
 
     private final List<TextView> navItems = new ArrayList<TextView>();
     private final List<View> toolButtons = new ArrayList<View>();
+    private final List<View> systemButtons = new ArrayList<View>();
     /** One view per app. The shelf and the grid move these, they are never built twice. */
     private final List<View> tiles = new ArrayList<View>();
     /** Icons, labels and hero tints are read once per package, not once per focus move. */
@@ -213,6 +218,10 @@ public class HomeActivity extends Activity {
         // makes the first OK press look like it did nothing.
         if (section == SECTION_TOOLS && !toolButtons.isEmpty()
                 && toolButtons.get(0).requestFocus()) {
+            return;
+        }
+        if (section == SECTION_SYSTEM && !systemButtons.isEmpty()
+                && systemButtons.get(0).requestFocus()) {
             return;
         }
         for (TextView item : navItems) {
@@ -749,6 +758,7 @@ public class HomeActivity extends Activity {
         addNav(nav, "Home", SECTION_HOME);
         addNav(nav, "Apps", SECTION_APPS);
         addNav(nav, "Tools", SECTION_TOOLS);
+        addNav(nav, "System", SECTION_SYSTEM);
 
         View spacer = new View(this);
         rail.addView(spacer, new LinearLayout.LayoutParams(
@@ -901,6 +911,17 @@ public class HomeActivity extends Activity {
         toolsBody.setPadding(0, 0, 0, Ui.dp(this, 12));
         toolsScroller.addView(toolsBody);
         buildTools(toolsBody);
+
+        systemScroller = new ScrollView(this);
+        systemScroller.setVerticalScrollBarEnabled(false);
+        systemScroller.setVisibility(View.GONE);
+        bodies.addView(systemScroller, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        systemBody = new LinearLayout(this);
+        systemBody.setOrientation(LinearLayout.VERTICAL);
+        systemBody.setPadding(0, 0, 0, Ui.dp(this, 12));
+        systemScroller.addView(systemBody);
+        buildSystem(systemBody);
 
         hint = new TextView(this);
         hint.setText(Capabilities.homeMessage());
@@ -1184,8 +1205,13 @@ public class HomeActivity extends Activity {
     }
 
     private void action(LinearLayout parent, String label, View.OnClickListener listener) {
+        action(parent, label, listener, toolButtons);
+    }
+
+    private void action(LinearLayout parent, String label, View.OnClickListener listener,
+                        List<View> focusables) {
         TextView button = new TextView(this);
-        toolButtons.add(button);
+        focusables.add(button);
         button.setText(label);
         button.setTextSize(13);
         button.setTextColor(accent);
@@ -1202,6 +1228,88 @@ public class HomeActivity extends Activity {
         parent.addView(button, params);
     }
 
+    // ---------------------------------------------------------------- system section
+
+    /**
+     * The firmware's own settings, one tile per screen this build actually resolves, plus the
+     * Home-app and boot controls. A missing screen is a missing tile; nothing is invented.
+     */
+    private void buildSystem(LinearLayout parent) {
+        systemButtons.clear();
+        List<OsSettings.Entry> entries = OsSettings.available(this);
+        Ui.text(this, parent, "The system settings of this firmware — " + entries.size()
+                        + " screens answered here — plus the Home app and boot controls.",
+                secondaryText, 12);
+
+        LinearLayout first = new LinearLayout(this);
+        first.setOrientation(LinearLayout.HORIZONTAL);
+        first.setPadding(0, Ui.dp(this, 14), 0, 0);
+        parent.addView(first);
+        action(first, "Home & boot", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(HomeActivity.this, SystemActivity.class));
+            }
+        }, systemButtons);
+        action(first, "Boot logo", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(HomeActivity.this, BootLogoActivity.class));
+            }
+        }, systemButtons);
+        action(first, systemLauncherLabel(), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openSystemLauncher();
+            }
+        }, systemButtons);
+
+        LinearLayout row = null;
+        for (int i = 0; i < entries.size(); i++) {
+            if (i % 3 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setPadding(0, Ui.dp(this, 8), 0, 0);
+                parent.addView(row);
+            }
+            final OsSettings.Entry entry = entries.get(i);
+            action(row, entry.label, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (!OsSettings.open(HomeActivity.this, entry)) {
+                        Toast.makeText(HomeActivity.this, entry.label + " did not open",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                }
+            }, systemButtons);
+        }
+
+        Ui.text(this, parent,
+                "D-pad scrolls this section. Screens this firmware does not ship are not listed.",
+                secondaryText, 11);
+    }
+
+    private String systemLauncherLabel() {
+        SystemHome.App stock = SystemHome.stock(this);
+        return stock == null ? "System launcher" : stock.label;
+    }
+
+    /** Opens the firmware launcher itself; its own menus stay one press away. */
+    private void openSystemLauncher() {
+        SystemHome.App stock = SystemHome.stock(this);
+        Intent intent = new Intent(Intent.ACTION_MAIN);
+        intent.addCategory(Intent.CATEGORY_HOME);
+        if (stock != null) {
+            intent.setClassName(stock.packageName,
+                    stock.component.substring(stock.component.indexOf('/') + 1));
+        }
+        try {
+            startActivity(intent);
+        } catch (Throwable problem) {
+            Toast.makeText(this, "This firmware has no other launcher", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     // ---------------------------------------------------------------- sections
 
     private void showSection(int value) {
@@ -1209,13 +1317,15 @@ public class HomeActivity extends Activity {
         homeBody.setVisibility(value == SECTION_HOME ? View.VISIBLE : View.GONE);
         appsScroller.setVisibility(value == SECTION_APPS ? View.VISIBLE : View.GONE);
         toolsScroller.setVisibility(value == SECTION_TOOLS ? View.VISIBLE : View.GONE);
+        systemScroller.setVisibility(value == SECTION_SYSTEM ? View.VISIBLE : View.GONE);
         shelfLabel.setText(value == SECTION_APPS ? "All apps"
-                : value == SECTION_TOOLS ? "Tools" : "Your apps");
+                : value == SECTION_TOOLS ? "Tools"
+                : value == SECTION_SYSTEM ? "System" : "Your apps");
         for (int i = 0; i < navItems.size(); i++) {
             navItems.get(i).setSelected(i == value);
         }
         placeTiles(value == SECTION_APPS);
-        if (value == SECTION_TOOLS) {
+        if (value == SECTION_TOOLS || value == SECTION_SYSTEM) {
             showDefaultHero();
         } else if (firstTile != null) {
             firstTile.requestFocus();

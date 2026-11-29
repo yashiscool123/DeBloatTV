@@ -171,12 +171,17 @@ platform capability line. Reports can be written as a text file (see
 
 A hybrid of the Amazon Fire TV launcher and the Apple TV one.
 
-- **Left rail** (from Amazon): `DebloatTV`, the sections `Home`, `Apps` and `Tools`, and underneath
-  the greeting, the large clock, the date, the weather line and the live sinkhole state.
+- **Left rail** (from Amazon): `DebloatTV`, the sections `Home`, `Apps`, `Tools` and `System`, and
+  underneath the greeting, the large clock, the date, the weather line and the live sinkhole state.
   Sections change when you press OK on a rail item, never just by passing over it.
 - **Hero banner** (from Apple TV): the tile you are standing on fills a wide banner with its icon,
   its name, its package and its own colour wash; the default banner is DeBloatTV itself.
   Pressing OK on a tile opens that app.
+- **System** carries every system settings screen this firmware answers for — Settings, Wi-Fi,
+  Network, Display, Sound, Apps, Accessibility, Device info, Home app and whatever else resolves —
+  plus `Home & boot`, `Boot logo` and the firmware launcher itself. The list is resolved with the
+  package manager at build time of the section, so a screen the firmware does not ship (Storage on
+  this Fire OS build, for example) is simply absent instead of opening nothing.
 - **Home** shows the app shelf; **Apps** shows the same apps as a grid (5 per row, scrolling);
   **Tools** shows Debloat & telemetry, Speedup & storage, Bloat & memory, Restore, Diagnostics,
   Theme & weather and the Home settings action, in its own scroll view so the second row is never
@@ -249,6 +254,37 @@ A hybrid of the Amazon Fire TV launcher and the Apple TV one.
 
 Weather comes from Open-Meteo; the location is looked up from the public IP (ip-api.com, falling
 back to ipapi.co). The last reading is cached in preferences and shown when offline.
+
+### SystemActivity — System home & boot
+
+- **Home app** — names the activity the Home key resolves to, lists every app that answers the Home
+  intent (the firmware launcher, `com.amazon.firehomestarter`, DeBloatTV, Amazon Settings here), and
+  offers `Use as Home` per app. The request is `cmd package set-home-activity <component>` with a
+  `pm set-home-activity` fallback, and its raw output is printed. `Open Home settings` opens the
+  firmware's own picker, which needs no shell at all.
+- **Stock launcher** — detects it by known package names (`com.amazon.tv.launcher`,
+  `com.google.android.tvlauncher`, `com.google.android.apps.tv.launcherx`, `com.android.tv.launcher`)
+  and offers disable / re-enable. Disabling the stock launcher is what stops it drawing over a
+  replacement Home at boot. The package is recorded with `Store.markApplied`, so Restore re-enables
+  it; the raw `pm disable-user` output and the `pm list packages -d` check are shown.
+- Everything is capability-honest: Fire OS 5 refuses package control and ignores third-party Home
+  apps, so on this stick the screen prints the real refusal (`No privileged access. 127.0.0.1:
+  java.net.SocketTimeoutException`) and changes nothing. Android TV / Google TV with shell access
+  get the working path.
+
+### BootLogoActivity — Boot logo
+
+- Android has no boot-logo API: it is a raw flash partition drawn by the bootloader. The screen
+  therefore starts by opening a root shell and finding a partition named `logo`/`splash` under
+  `/dev/block/by-name`, `/dev/block/bootdevice/by-name` or a platform `by-name` directory. It never
+  writes `boot`, `bootloader`, `recovery` or `aboot`.
+- Controls: **Back up current logo** (full `dd` of the partition to
+  `/sdcard/DebloatTV/bootlogo-<partition>.img`), **Choose a BMP…** (uncompressed 24/32-bit only — the
+  format U-Boot/MTK splash readers understand), **Write chosen image** (typed `WRITE` confirmation,
+  refuses without a backup and without a valid BMP) and **Restore backup**.
+- Without root the controls never appear: the screen says the bootloader is locked and that only a
+  vendor firmware update changes the logo on retail Fire TV / Android TV / Google TV hardware. That
+  is the true answer for this AFTT; the working path is for rooted, bootloader-unlocked boxes.
 
 ---
 
@@ -336,8 +372,8 @@ prints it on Diagnostics.
 - `blocking_enabled` (user intent) and `block_in_app_ads`;
 - home: name, wallpaper path, `wallpaper_mode`, gradient start/end, rotate folder/order/minutes,
   online category, current rotation picture and timestamp;
-- `home_glass_style` (`auto`/`smoke`/`milk`) and `theme_profiles` (every saved profile, one text
-  block each);
+- `home_glass_style` (`auto`/`smoke`/`milk`), `theme_profiles` (every saved profile, one text
+  block each) and `boot_logo_partition` (last logo partition touched);
 - `home_background`, `home_accent`, `boot_home` (+ `boot_home_on_by_default`, the one-time
   migration marker), `weather_interval_minutes`, widget toggles;
 - animation backups (`anim_*`) taken before animations are disabled.
@@ -350,6 +386,8 @@ prints it on Diagnostics.
   subfolder on purpose, so the owner's own photos are never overwritten.
 - `/sdcard/DebloatTV/themes/` — exported theme packages (`<name>.dtvtheme`, a ZIP with
   `profile.txt` and an optional `wallpaper.jpg`) and the drop folder for **Import from folder**.
+- `/sdcard/DebloatTV/bootlogo-<partition>.img` — a byte-for-byte backup of the logo partition, taken
+  before any write and used by **Restore backup**.
 
 **App-private storage** — copied still pictures, the rotation cache and downloaded online
 wallpapers live under the app's files/cache directories and disappear when the app is uninstalled.
@@ -358,7 +396,7 @@ wallpapers live under the app's files/cache directories and disappear when the a
 
 ## 7. Source map
 
-Everything is in `android/java/com/debloattv/app/` (35 files, ~10,700 lines), no layout XML — the
+Everything is in `android/java/com/debloattv/app/` (40 files, ~12,100 lines), no layout XML — the
 views are code.
 
 | File | Role |
@@ -368,6 +406,11 @@ views are code.
 | `ThemeActivity.java` | Appearance, gradient editor, glass finish, theme profiles, wallpapers, weather interval, widget toggles |
 | `ThemeProfile.java` | Android-free profile model: capture/apply against a store, text form (JVM-testable) |
 | `Profiles.java` | Profile storage, `.dtvtheme` ZIP export/import, built-in Milky Glass |
+| `SystemActivity.java` | Home-app picker, stock-launcher disable/enable, link to the boot-logo tool |
+| `SystemHome.java` | Home-intent query, current/stock Home detection, `set-home-activity`, disable/enable |
+| `OsSettings.java` | The firmware's settings screens, filtered to the ones this build resolves |
+| `BootLogoActivity.java` | Backup, choose-BMP, typed-confirmation write and restore for the logo partition |
+| `BootLogo.java` | Root-only logo partition discovery, `dd` backup/restore/flash, BMP validation |
 | `Gradient.java` | Android-free stop list: parsing `#RRGGBB@40`, ordering, percentage clamps, interpolation (JVM-testable) |
 | `GradientBackdrop.java` | Drawable that paints those stops at any angle through a `LinearGradient` shader |
 | `DebloatActivity.java` | Sinkhole controls, DNS check, catalogue with per-package notes |
@@ -578,6 +621,7 @@ device, Android version and the readings, which is what a bug report needs.
 
 | Version | versionCode | Summary |
 | --- | --- | --- |
+| 1.12.0 | 30 | System Home section with the firmware's own settings screens, Home-app replacement and stock-launcher disable (capability-gated), and a root-only boot-logo tool with backup/restore |
 | 1.11.0 | 29 | Exportable theme profiles (settings + wallpaper as one `.dtvtheme` package), built-in Current theme and Milky Glass, three glass finishes, and a home re-fitted so no label or panel is cut at 1080p |
 | 1.10.2 | 28 | Tools section scrolls, so every tool button stays on screen at 1080p |
 | 1.10.1 | 27 | Smoked-glass panels strong enough to guarantee label contrast over gradients and photos; hero text measured against its own wash |

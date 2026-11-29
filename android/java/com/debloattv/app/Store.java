@@ -31,6 +31,7 @@ public final class Store {
     private static final String KEY_BOOT_HOME_DEFAULT = "boot_home_on_by_default";
     private static final String KEY_GLASS_STYLE = "home_glass_style";
     private static final String KEY_PROFILES = "theme_profiles";
+    private static final String KEY_BOOT_LOGO_PARTITION = "boot_logo_partition";
     private static final String KEY_WEATHER_INTERVAL = "weather_interval_minutes";
     private static final String KEY_WALLPAPER_MODE = "wallpaper_mode";
     private static final String KEY_BLOCK_IN_APP_ADS = "block_in_app_ads";
@@ -165,7 +166,6 @@ public final class Store {
     }
 
     // ------------------------------------------------------------ theme profiles
-
     /** Every saved profile as its text form; written by {@link Profiles}. */
     public Set<String> profileTexts() {
         return new HashSet<String>(prefs.getStringSet(KEY_PROFILES, new HashSet<String>()));
@@ -174,6 +174,15 @@ public final class Store {
     public void setProfileTexts(Set<String> texts) {
         prefs.edit().putStringSet(KEY_PROFILES,
                 texts == null ? new HashSet<String>() : new HashSet<String>(texts)).apply();
+    }
+
+    /** The logo partition the user last backed up or wrote, so the screen can preselect it. */
+    public String bootLogoPartition() {
+        return prefs.getString(KEY_BOOT_LOGO_PARTITION, "");
+    }
+
+    public void setBootLogoPartition(String path) {
+        prefs.edit().putString(KEY_BOOT_LOGO_PARTITION, path == null ? "" : path).apply();
     }
 
     /** One saved profile by name, or null. */

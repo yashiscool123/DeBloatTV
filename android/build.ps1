@@ -183,6 +183,10 @@ Modules
     fill and the hero banner's own wash), so light themes, milk glass and bright photos stay
     legible. Icons are decoded once into 96 px bitmaps, the wallpaper is a single cached bitmap, and
     both are recycled when the launcher leaves the screen.
+  - System Home and boot: the System section lists the firmware's own settings screens next to
+    the Home-app picker and the launcher itself; the stock launcher can be disabled where the
+    firmware allows it, and a root-only boot-logo tool backs up, writes and restores the logo
+    partition. Fire OS 5 refuses the package control and has no root, and the app says so.
   - Theme profiles: save the current look, apply another, and export or import it as one .dtvtheme
     package (settings plus the wallpaper picture) through /sdcard/DebloatTV/themes. Ships with the
     Current theme and a Milky Glass profile (white glass on a black wallpaper).

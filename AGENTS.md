@@ -129,6 +129,11 @@ android/
     Catalog                package lists + protected-package guard
     ThemeProfile          exportable look: settings + optional wallpaper bytes, text/zip form
     Profiles              .dtvtheme export/import, built-in Current theme and Milky Glass
+    SystemActivity        Home-app picker, stock-launcher disable/enable
+    SystemHome            HOME-intent query, set-home-activity, disable/enable
+    OsSettings            the firmware's settings screens, filtered to what resolves
+    BootLogoActivity      backup / choose BMP / typed-confirm write / restore
+    BootLogo              root-only logo partition discovery, dd, BMP validation
     Store / Ui / Cleanup / Access
   res/                     values, drawable selectors, generated icons and banner
   art/icon-source.png      source artwork for the icon pipeline
@@ -588,3 +593,34 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
   108 dp cut "Amazon Game Center" to "Amazon Game...", and six 108 dp tiles at six per row pushed the
   hint line off screen. The app grid is five per row for the same reason. Verify any tile/label change
   on the TV, not in a layout preview.
+
+## 32. System Home, OS settings and the boot logo (1.12.0)
+
+- There is **no API** to become the default Home on Android 5-7. `SystemHome.setHome` therefore runs
+  `cmd package set-home-activity <component>` and falls back to `pm set-home-activity`, printing the
+  raw output of each attempt. This needs a root or adb shell; without one the screen says so and
+  points at the firmware's own picker (`Settings.ACTION_HOME_SETTINGS`, which needs no shell).
+- Fire OS 5 still refuses the whole idea: the resolution stays `com.amazon.tv.launcher/...` and
+  `pm disable-user` throws the documented `SecurityException`, and the app's own adb never connects
+  on this build (`127.0.0.1: java.net.SocketTimeoutException`). Do not "fix" SystemActivity by
+  enabling its buttons on Fire OS — it is correct that they report a refusal there. The Fire OS path
+  remains "open the clean home after every restart" from `BootReceiver`.
+- Disabling the stock launcher is the step that stops it drawing over a replacement Home at boot. It
+  is only offered through the same package-control gate, the package is recorded with
+  `Store.markApplied`, and Restore re-enables it. Never disable a launcher before the replacement is
+  actually the Home app; the confirmation dialog says that.
+- The custom launcher exposes the firmware's settings instead of reimplementing them: `OsSettings`
+  is a candidate list of `android.settings.*` actions filtered by `queryIntentActivities`, so the
+  System rail section shows exactly the screens this build resolves. On the AFTT that is 9 of 15 —
+  Storage, Accounts, Date & time, Language, Bluetooth and Location are not shipped and are not shown.
+  Verified: the Wi-Fi tile opens `com.amazon.tv.settings.v2/.tv.network.NetworkActivity`.
+- Boot logo: Android has no API either. `BootLogo` finds a partition whose name contains logo/splash
+  under `/dev/block/by-name`, `/dev/block/bootdevice/by-name` or a platform `by-name`, and only via
+  `Shell.root`. It never touches boot, bootloader, recovery or aboot. A `dd` backup is mandatory
+  before a write, and the write itself requires the typed word `WRITE` plus a valid uncompressed
+  24/32-bit BMP. A wrong-format image blanks the logo until the backup is restored; it does not
+  touch the system. Rooted boxes with an unlocked bootloader are the only place the controls appear;
+  on this AFTT the screen reports no root and that a vendor update is the only official route.
+- Verification of these screens is UI plus raw logcat: `mResumedActivity` for the launched settings
+  activity, and `logcat -s DebloatTV` for the `syshome:` / `bootlogo:` lines that carry the command
+  output. Nothing here can be proven by the build passing.

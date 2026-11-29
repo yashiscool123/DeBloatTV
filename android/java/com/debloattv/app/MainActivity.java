@@ -90,6 +90,22 @@ public class MainActivity extends Activity {
             }
         });
 
+        // Home replacement and the boot logo are firmware-level changes; they get their own screen
+        // rather than a checkbox here.
+        LinearLayout systemRow = Ui.row(this, root);
+        Ui.button(this, systemRow, "System home & boot", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, SystemActivity.class));
+            }
+        });
+        Ui.button(this, systemRow, "Boot logo", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, BootLogoActivity.class));
+            }
+        });
+
         weatherLine = Ui.text(this, root, "", Ui.MUTED, 12);
 
         Ui.section(this, root, "Access");
