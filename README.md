@@ -7,6 +7,9 @@ ADB connections to **one or many** of them at once.
 It runs entirely on your own computer: a [Bun](https://bun.sh) HTTP server on
 `http://127.0.0.1:4747` and a static page in your browser. Nothing is uploaded anywhere.
 
+The on-device part — the DeBloatTV Android app that does the actual cleaning — is documented
+separately in **[android/README.md](android/README.md)**.
+
 ---
 
 ## Contents

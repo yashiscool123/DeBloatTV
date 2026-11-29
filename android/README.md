@@ -1,0 +1,513 @@
+# DeBloatTV for Android TV and Fire TV
+
+A single-APK, no-root cleaner for TV boxes: it hides the manufacturer's tracking, collapses the
+launcher into your own clean home screen, and explains plainly what each change does and how to undo
+it. It is built for the living room — every control is reachable with a D-pad, the UI is landscape
+only, and nothing on screen requires a mouse or a touchscreen.
+
+This document covers the Android application in `android/`: what each screen does, how the blocking
+actually works, how to build it, how to install it, and what is known not to work on which firmware.
+
+- Package: `com.debloattv.app`
+- Current version: **1.5.0** (versionCode 19)
+- minSdk 21 (Android 5.0) · targetSdk 34
+- No Gradle, no AndroidX, no support libraries: plain `Activity`, `FrameLayout`/`LinearLayout` and
+  views built in Java. Java 8 source and bytecode.
+
+---
+
+## Contents
+
+1. [What the app does](#1-what-the-app-does)
+2. [Screens](#2-screens)
+3. [How telemetry blocking works](#3-how-telemetry-blocking-works)
+4. [The blocklist](#4-the-blocklist)
+5. [Firmware capability gating](#5-firmware-capability-gating)
+6. [Where things are stored](#6-where-things-are-stored)
+7. [Source map](#7-source-map)
+8. [Permissions](#8-permissions)
+9. [Building the APK](#9-building-the-apk)
+10. [Installing and upgrading](#10-installing-and-upgrading)
+11. [Bundled wallpapers](#11-bundled-wallpapers)
+12. [Remote-control navigation](#12-remote-control-navigation)
+13. [Recovery and troubleshooting](#13-recovery-and-troubleshooting)
+14. [Compatibility](#14-compatibility)
+15. [Release history](#15-release-history)
+16. [Conventions](#16-conventions)
+
+---
+
+## 1. What the app does
+
+Three independent modules, all of them re-runnable and all of them reversible:
+
+| Module | What it changes | Needs |
+| --- | --- | --- |
+| **Debloat & telemetry** | Disables a catalogue of Amazon/Google/OEM background packages; **blocks telemetry and in-app ads at the DNS level without root** | shell access for package changes (root or adb); the DNS sinkhole needs only Android's VPN consent |
+| **Speedup & storage** | Stops background apps, trims caches and the filesystem, disables UI animations (with a backup for restore), clears log buffers | shell access |
+| **Restore** | Re-enables every package this app disabled, turns animations back on, and undoes home/theme changes per area | shell access |
+
+Plus a **clean home screen** (your own launcher without sponsored rows), a **theme & wallpaper**
+screen (colour, gradient, still picture, rotating folder of pictures, or online wallpapers), and a
+**status/diagnostics** view that reads the device rather than guessing.
+
+Things the app deliberately does **not** do:
+
+- It never uninstalls a package. Package control is `pm disable-user` / `pm enable`, so everything
+  comes back with one press.
+- It never tries an action the firmware rejects by design. On Fire OS 5, package control is
+  impossible even from the adb shell uid, so those controls are disabled and explained, while the
+  DNS sinkhole (which works there) stays available.
+- It never phones home. The only network calls are the weather lookup and the online wallpaper
+  search, both of which you can simply leave alone.
+
+---
+
+## 2. Screens
+
+Only `MainActivity` (launcher) and `HomeActivity` (Home intent) are exported; every other screen is
+reached from inside the app. All are landscape.
+
+### MainActivity — landing screen
+
+- Device line (manufacturer, model, Android version, SDK), plus a platform summary line: what this
+  firmware allows for package control, Home replacement and telemetry blocking.
+- **Before you start** — live prerequisite check, re-run on every `onResume` and by the **Re-check**
+  button: network, shell access (root or adb), VPN consent/state, wallpaper storage, package
+  disabling. A failing line says what to fix instead of leaving the module to fail later.
+- Blocking status: active / set to start after reboot / off, blocked-lookup counter, and whether
+  in-app ad blocking is on.
+- **Start the clean home after boot** (off by default) and buttons for *Open clean home*,
+  *Theme & weather*, *Diagnostics*.
+- **Access** — explains that the app uses root or its own adb connection to `127.0.0.1:5555`;
+  **Reconnect** drops the cached session and probes again, **Show log** reveals the raw connection
+  log.
+- **Modules** — *Debloat & telemetry*, *Speedup & storage*, *Restore*.
+
+Shell probing is cached process-wide in `Access`, with a 60 s back-off after a failure so the UI does
+not repeatedly open sockets; pressing **Run** forces a fresh probe.
+
+### DebloatActivity — Debloat & telemetry
+
+1. **Telemetry & ad blocking (works without root)**
+   - *Keep blocking after a reboot* — the user's **intent**, stored separately from the service's
+     momentary state. `BootReceiver` acts on the intent, so a VPN the system killed comes back.
+   - *Block ads inside apps* — default **on**. Toggling it reloads the running tunnel in place
+     (`TelemetryVpn.ACTION_RELOAD`), no stop/start and no second VPN consent prompt.
+   - Status text: active/inactive, blocked vs forwarded lookup counters, last blocked host, last
+     error, and how many domains are currently active (`Blocklist.activeCount`).
+   - **Start blocking / Stop blocking**; VPN consent is requested only when starting.
+2. **Telemetry blocking** — a summary of what the sinkhole covers.
+3. **DNS resolution** — a check that a blocklisted name resolves to NXDOMAIN and a normal name does
+   not, so you can see the tunnel working rather than trust a status line.
+4. **Catalog packages on this device** — the curated catalogue grouped by category (telemetry, ads,
+   preloaded apps, launchers, optional removals), each row with a plain-language note about the
+   consequence. Tick state persists across restarts. **Run selected** disables them, **Re-enable all
+   from this app** undoes everything this app changed.
+5. Every action is idempotent: already-disabled packages are skipped, and each success is recorded in
+   `Store` so Restore always has a list.
+
+### SpeedupActivity — Speedup & storage
+
+- **Performance actions**: clear system log buffers, stop background apps, trim app caches, disable
+  UI animations (the previous scale values are backed up first), and `fstrim` the filesystem.
+- **Reclaim storage**: shows what is actually using space and removes disposable files.
+- **One-time permissions (optional)**: explains the `pm grant` commands for `READ_LOGS` and
+  `WRITE_SECURE_SETTINGS`, which Android only grants from a computer.
+- Each action's tick state is remembered, and **Run selected** re-runs only what is still ticked.
+
+### RestoreActivity — Restore
+
+- Lists every package this app disabled, with **Re-enable all** for the list and **Clear this
+  list** when you no longer want the history.
+- **Restore animations** puts the backed-up animation scales back.
+- **Home screen appearance**: *Reset home appearance*, *Reset widgets* and *Clear wallpaper*, so the
+  theme can be undone in the area that caused the problem.
+- The screen states plainly that nothing was ever uninstalled — so a restore is always possible.
+
+### DiagnosticsActivity — Diagnostics
+
+Read-only readings, for when something behaves unexpectedly: blocking state and counters, DNS
+resolution results, storage and memory figures, the catalogue's view of installed packages, and the
+platform capability line. Reports can be written as a text file (see
+[Where things are stored](#6-where-things-are-stored)).
+
+### HomeActivity — the clean home screen
+
+- Your name, a clock, and the weather for your IP location.
+- An optional widget strip: clock, weather, IP address, memory, storage, CPU, network name and live
+  bandwidth. Any live reading turns on a 2 s refresh loop; with all of them off the screen is static
+  and cheap.
+- Wallpaper driven by the theme settings: solid colour, vertical gradient, one still picture, a
+  rotating folder of pictures, or downloaded online wallpapers.
+- An app grid built from `CATEGORY_LEANBACK_LAUNCHER` plus `CATEGORY_LAUNCHER`, capped at **200**
+  apps, sorted for D-pad traversal.
+- On Android TV / Google TV it can be chosen as the system Home (priority 1000 `HOME` intent
+  filter). Fire OS ignores third-party Home apps on every version; there the screen is opened from
+  the app, from its tile, or automatically after boot when the option is on.
+
+### ThemeActivity — Theme & weather
+
+- **Preview** of the current background with the chosen accent colour.
+- **Background** mode: Solid colour · Gradient · Picture · Rotating folder · Online.
+- **Wallpapers included with the app** — how many pictures the APK carries, how many are already on
+  the device, **Copy to Pictures** and **Use device Pictures folder**.
+- **Gradient colours** — start and end, editable as focusable swatches or by typing a hex value.
+- **Picture** — pick a still image; the picker scans `Pictures`, `Pictures/DebloatTV`, `Download`,
+  `DCIM`, `DCIM/Camera` and the root of shared storage, and the chosen image is copied into app
+  storage so it survives the source being deleted.
+- **Rotating folder** — folder, order (sequence or random) and interval (1, 5, 15, 30, 60, 180 or
+  360 minutes); the folder is read recursively, so subfolders work.
+- **Online wallpapers** — category suggestions fetched from the Wallhaven API; downloads are cached
+  in app storage.
+- **Your name**, **Weather updates** (5, 15, 30, 60 or 180 minutes; stored value clamped to
+  1–1440), **Home widgets** toggles.
+- **Save**, **Defaults** and **Reset home**, the last of which undoes every home-screen
+  customisation in one step.
+
+Weather comes from Open-Meteo; the location is looked up from the public IP (ip-api.com, falling
+back to ipapi.co). The last reading is cached in preferences and shown when offline.
+
+---
+
+## 3. How telemetry blocking works
+
+`TelemetryVpn` is a real `VpnService`, but the tunnel carries **DNS only**:
+
+- The tun interface owns a single address, `10.7.7.1/32`, and a route only to itself, so no user
+  traffic is captured. Apps' DNS queries are steered in by pointing the VPN's DNS servers at that
+  address.
+- A query for a blocklisted name is answered locally with **NXDOMAIN**. Everything else is forwarded
+  to `1.1.1.1:53` and the reply is wrapped back to the asking app as an IPv4/UDP packet.
+- Matching is suffix-based (`Blocklist.isBlocked`), so one entry covers every regional host of a
+  network; the active suffix set is snapshotted when the tunnel opens instead of being rebuilt per
+  packet.
+- Counters (`blocked`, `forwarded`) and `lastBlocked` are volatile statics the UI reads.
+
+Reliability details that matter on a TV that sleeps, wakes and reboots:
+
+- The start/stop decision is the user's **intent** (`Store.blockingDesired()`), not the service's
+  state. `BootReceiver` restarts the tunnel after `BOOT_COMPLETED`, `QUICKBOOT_POWERON`,
+  `SCREEN_ON` and `USER_PRESENT`, with retries and a watchdog.
+- The receiver is registered at `priority="1000"` because Fire OS broadcasts boot as an ordered
+  broadcast behind Amazon's own receivers; at priority 0 it may run late or not at all.
+- Establishing a VPN can be refused while the system is still settling, or another VPN can take the
+  single slot afterwards. The service retries (`RETRY_MS` = 5 s, up to 3 attempts) and a watchdog
+  re-checks every 30 s, resets and asks the boot receiver to retry when it loses the tunnel.
+- Changing "Block ads inside apps" sends `ACTION_RELOAD`, which rebuilds the blocklist snapshot on
+  the running tunnel — no stop/start, no drop in connectivity.
+
+Because only DNS is captured, hosts contacted by literal IP, or adverts served from the same CDN as
+the video stream, cannot be blocked this way. That is a deliberate limit: blocking the content CDN
+would break playback.
+
+---
+
+## 4. The blocklist
+
+`Blocklist.java` holds two independent arrays and the only two decision points:
+
+- `telemetry()` — **36** domains: Amazon device metrics and metric uploaders, Amazon ad-system
+  beacons, Google/Fire OS measurement, crash reporting, usage statistics and similar first-party
+  tracking. **Always blocked** while the sinkhole runs.
+- `ads()` — **84** domains: the ad networks apps embed (AppLovin, Unity Ads, ironSource, Vungle,
+  Chartboost, AdColony, Google Ads, Amazon Ads, MoPub, Pangle, …). Blocked **only** while
+  *Block ads inside apps* is on (default on).
+- `active(boolean blockInAppAds)` returns the union — 120 domains with ads on, 36 with it off — and
+  `activeCount`, `telemetryCount`, `adsCount` feed the status lines.
+- Content hosts (`amazon.com`, `m.media-amazon.com`, `graph.facebook.com`, video CDNs) are
+  deliberately **absent**, so shopping, playback and sign-in keep working.
+
+`Blocklist` imports nothing from Android, which is what makes it testable on a desktop JVM:
+
+```bash
+# in a temp folder, with Blocklist.java copied in and a small main() harness
+javac Blocklist.java Check.java && java Check
+```
+
+The expected counts are 36 / 84 / 120 / 36.
+
+---
+
+## 5. Firmware capability gating
+
+`Capabilities.java` decides once what the firmware can do, and the UI disables the rest with an
+explanation rather than failing at the end of a run.
+
+| Capability | Fire OS 4/5 (SDK ≤ 22) | Fire OS 6+ / Android TV / Google TV | Rooted |
+| --- | --- | --- | --- |
+| DNS sinkhole (telemetry + ads) | yes | yes | yes |
+| `pm disable-user` package control | **no** — the shell uid is denied | yes | yes |
+| Third-party Home replacement | **no** — Fire OS keeps its launcher | yes | yes (Fire OS still keeps its own) |
+| Reports on shared storage | yes (write permitted up to API 28) | needs `MANAGE_EXTERNAL_STORAGE` or all-files access | yes |
+
+`Prerequisites` surfaces the same conclusion on the landing screen, and `Capabilities.platformLine()`
+prints it on Diagnostics.
+
+---
+
+## 6. Where things are stored
+
+**Preferences** — one `SharedPreferences` file, `debloattv` (`Store.java`), holding:
+
+- what was applied/disabled (`applied_packages`) and the tick state of every debloat/speedup row;
+- `blocking_enabled` (user intent) and `block_in_app_ads`;
+- home: name, wallpaper path, `wallpaper_mode`, gradient start/end, rotate folder/order/minutes,
+  online category, current rotation picture and timestamp;
+- `home_background`, `home_accent`, `boot_home`, `weather_interval_minutes`, widget toggles;
+- animation backups (`anim_*`) taken before animations are disabled.
+
+**Shared storage**
+
+- `/sdcard/DebloatTV/` — text reports written by the Diagnostics screen
+  (`<title>-<yyyy-MM-dd_HH-mm-ss>.txt`, including device, Android version and timestamp).
+- `/sdcard/Pictures/DebloatTV/` — where **Copy to Pictures** puts the bundled wallpapers. A
+  subfolder on purpose, so the owner's own photos are never overwritten.
+
+**App-private storage** — copied still pictures, the rotation cache and downloaded online
+wallpapers live under the app's files/cache directories and disappear when the app is uninstalled.
+
+---
+
+## 7. Source map
+
+Everything is in `android/java/com/debloattv/app/` (26 files, ~7,300 lines), no layout XML — the
+views are code.
+
+| File | Role |
+| --- | --- |
+| `MainActivity.java` | Landing screen, prerequisite card, module entry points |
+| `HomeActivity.java` | Clean home: wallpaper modes, widgets, app grid, rotation scheduling |
+| `ThemeActivity.java` | Appearance, wallpapers, weather interval, widget toggles |
+| `DebloatActivity.java` | Sinkhole controls, DNS check, catalogue with per-package notes |
+| `SpeedupActivity.java` | Performance, storage and animation actions |
+| `RestoreActivity.java` | Undo per package and per area |
+| `DiagnosticsActivity.java` | Read-only readings and report writing |
+| `TelemetryVpn.java` | DNS-only `VpnService`, watchdog, reload |
+| `BootReceiver.java` | Boot/screen-on restarts with retry and back-off |
+| `Blocklist.java` | Telemetry and ad domain sets, suffix matching |
+| `Catalog.java` | Curated package list with descriptions and warnings |
+| `Capabilities.java` | Firmware feature gating |
+| `Prerequisites.java` | Pre-flight checks shown on the landing screen |
+| `Shell.java`, `Adb.java`, `Access.java` | Root/adb shell, `127.0.0.1:5555` bootstrap, shared session |
+| `Keys.java` | Input-event helpers for remote keys |
+| `Cleanup.java` | File and cache reclamation |
+| `Store.java` | All persisted state |
+| `Ui.java` | Screen scaffolding, buttons, checkboxes, focus handling |
+| `Theme.java` | Colours and shared drawing |
+| `Wallpapers.java` | Scanning, decoding, caching, rotation helpers |
+| `BundledWallpapers.java` | Lists the APK's `assets/wallpapers` and copies them to Pictures |
+| `WallpaperOnline.java` | Wallhaven search + download |
+| `Weather.java`, `Stats.java` | Weather lookup/cache and live system readings |
+
+Resources are only `res/values/{colors,strings,styles}.xml` plus launcher/banner drawables and
+`res/drawable/chip_bg.xml`; the build script generates the icons.
+
+---
+
+## 8. Permissions
+
+Declared in `android/AndroidManifest.xml`:
+
+| Permission | Why |
+| --- | --- |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | Weather, online wallpapers, the prerequisite network check |
+| `READ_EXTERNAL_STORAGE` | The picture picker and rotation folders |
+| `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="28"`) | Copying bundled wallpapers into `Pictures` on older firmware |
+| `MANAGE_EXTERNAL_STORAGE` | The same on newer firmware, when the user grants all-files access |
+| `READ_LOGS` | Speedup's log-buffer read — granted once via `pm grant` |
+| `WRITE_SECURE_SETTINGS`, `WRITE_SETTINGS` | Animation scales and other secure settings |
+| `KILL_BACKGROUND_PROCESSES` | Stopping background apps |
+| `RECEIVE_BOOT_COMPLETED` | Restarting the sinkhole after a reboot |
+
+`READ_LOGS` and `WRITE_SECURE_SETTINGS` are `signature|privileged` permissions: Android will not show
+a dialog for them. Grant them once from a computer (see below); without them only those specific
+Speedup actions are unavailable.
+
+---
+
+## 9. Building the APK
+
+### Requirements
+
+- Windows with PowerShell 5.1+ (the build script is PowerShell only).
+- Android SDK with **build-tools 36.0.0** and **platform android-34** under
+  `%LOCALAPPDATA%\Android\Sdk`.
+- **JDK 21** at `C:\Program Files\Android\openjdk\jdk-21.0.8` (the script points `JAVA_HOME` there;
+  edit `$Jdk` at the top of `build.ps1` if your JDK lives elsewhere).
+- No Gradle, no Maven, no network access required for the build itself.
+
+`build.ps1` performs every step by hand: `aapt2 compile` → `aapt2 link` (generates `R.java`) →
+`javac -source 8 -target 8` against `android.jar` → `jar` → `d8` → inject `classes.dex` and the
+bundled wallpapers into the APK → `zipalign` → `apksigner sign` → `apksigner verify` → SHA-256.
+
+### Commands
+
+```powershell
+# debug build, installed to the connected device when -Install is given
+powershell -NoProfile -ExecutionPolicy Bypass -File android\build.ps1 -Install
+
+# release build (signed with android/release.keystore)
+powershell -NoProfile -ExecutionPolicy Bypass -File android\build.ps1 `
+    -Release -Version 1.5.0 -VersionCode 19
+```
+
+Output goes to `android/dist/DebloatTV-<version>-universal.apk` with a matching `.sha256` file.
+Debug builds land in `android/DebloatTV.apk`. Both `android/build/` and the APKs are git-ignored.
+
+The build prints package name, version, ABI note, min/target SDK, size, SHA-256 and the absolute APK
+path. Bump `-Version`/`-VersionCode` for every release; versionCode must increase or Android refuses
+the upgrade.
+
+### Signing
+
+- Release builds use `android/release.keystore`, alias `debloattv`, RSA 4096, 10950-day validity.
+- If the keystore or its password file is missing the script creates them: the password is written
+  to `android/release-keystore.txt`. **Both files are git-ignored and must be kept** — losing them
+  means future builds cannot upgrade an installed copy.
+- Debug builds use `android/debug.keystore` (`androiddebugkey`, password `android`), also ignored.
+
+---
+
+## 10. Installing and upgrading
+
+On the TV, enable *ADB debugging* (Fire TV: Settings → My Fire TV → Developer options; Android TV:
+Settings → System → About → tap Build several times, then Developer options → USB debugging). Then,
+from a computer with `adb`:
+
+```bash
+adb connect 192.168.1.27:5555     # accept the prompt on the TV
+adb install -r DebloatTV-1.5.0-universal.apk
+```
+
+`-r` keeps data, so preferences, blocking intent, theme and widgets survive an upgrade. A signature
+mismatch means the installed copy was signed with a different keystore: it has to be uninstalled
+first, which also erases its settings *(the app itself never uninstalls anything)*.
+
+Optional one-time grants that Android will not prompt for:
+
+```bash
+adb shell pm grant com.debloattv.app android.permission.READ_LOGS
+adb shell pm grant com.debloattv.app android.permission.WRITE_SECURE_SETTINGS
+```
+
+The app also has its own ADB path: it connects to `127.0.0.1:5555` from the device itself, so package
+control works without a computer once debugging is on. Root, when present, is used first.
+
+---
+
+## 11. Bundled wallpapers
+
+The nine sample pictures in the project-root `Wallpapers/` folder are packaged inside the APK as
+`assets/wallpapers/*` **at build time** (`build.ps1` stages them after the dex is added). They are not
+committed to git, so the repository carries no second copy; a build without the folder still
+succeeds and simply produces an app with no bundled pictures.
+
+In **Theme & weather → Wallpapers included with the app**:
+
+- **Copy to Pictures** writes them to `/sdcard/Pictures/DebloatTV/`, skipping files that are already
+  there at the same size, then asks the media scanner to index the folder so the TV gallery sees
+  them. On Android 6+ the storage permission is requested at that moment; if the firmware refuses
+  shared storage the screen says so.
+- **Use device Pictures folder** points the rotation at `Pictures/DebloatTV` and switches the
+  background to *Rotating folder* in one action, so the device's own Pictures folder is what gets
+  shown.
+- The still-picture picker also lists `Pictures/DebloatTV`, so copied samples can be chosen
+  individually.
+
+Expect a ~16 MB APK once the samples are inside (about 280 KB without them).
+
+Verification without a device:
+
+```bash
+unzip -l android/dist/DebloatTV-1.5.0-universal.apk | grep assets/wallpapers
+# extract and compare byte for byte against Wallpapers/
+```
+
+---
+
+## 12. Remote-control navigation
+
+- Screens open with focus already on the first useful control (`Ui.focusFirst`), so the D-pad works
+  immediately without pressing Down.
+- Buttons, checkboxes, chips and colour swatches are all focusable; the focus state is drawn, not
+  implied by colour alone.
+- Text fields release the D-pad: Left/Right move the cursor inside the field, Up/Down leave it, so
+  you cannot get trapped typing a name or a hex value.
+- `Keys.java` centralises the key handling; nothing depends on touch.
+
+---
+
+## 13. Recovery and troubleshooting
+
+**The TV's adbd stops answering.** Fire OS 5's adbd can wedge after a refused connection or a burst
+of `uiautomator dump` calls; `adb devices` then says `offline` while the box still pings. Power-cycle
+the TV (pull the power for a few seconds); there is no on-box fix.
+
+**Blame the device before the app.** Check *Diagnostics* and the landing screen's prerequisite card
+first: they report the actual shell state, VPN state and firmware limits. Use **Show log** for the
+raw connection output.
+
+**VPN consent is gone or the tunnel will not stay up.** Start blocking again and accept the system
+prompt. If another VPN app (Blokada, a commercial client) holds the slot, Android keeps only one:
+stop the other one. The watchdog resets and retries by itself when it loses the tunnel.
+
+**`pm disable-user` fails on Fire OS 5.** Expected — the firmware denies package-state changes to
+the shell uid. Use telemetry blocking, which needs no root and works there.
+
+**A change made the TV behave oddly.** *Restore* re-enables packages, restores animation scales and
+resets home/theme changes per area. Nothing was uninstalled, so a restart plus Restore returns the
+box to its previous state.
+
+**Wallpapers do not appear.** Copy them first, then choose *Use device Pictures folder*; if the copy
+reports that storage was refused, grant the storage permission (or all-files access) and retry.
+
+**Reports.** Diagnostics can write a timestamped text report to `/sdcard/DebloatTV/`; it includes the
+device, Android version and the readings, which is what a bug report needs.
+
+---
+
+## 14. Compatibility
+
+| Device / firmware | Result |
+| --- | --- |
+| Fire TV Stick 2nd gen, Fire OS 5.2.9.5 (SDK 22, AFTT) | Reference device. DNS blocking, clean home, theme, wallpapers, speedup, restore all work; package control is unavailable there by design. |
+| Fire OS 6/7 | Everything works, including `pm disable-user`. |
+| Android TV / Google TV | Everything works, and the clean home can be chosen as the system Home app. |
+| Rooted boxes | Root shell is used when available; every feature works. |
+| Phones / tablets | Runs (minSdk 21) but the UI is landscape and built for a D-pad; it is not a supported target. |
+
+---
+
+## 15. Release history
+
+| Version | versionCode | Summary |
+| --- | --- | --- |
+| 1.5.0 | 19 | Sample wallpapers bundled into the APK; copy to `Pictures/DebloatTV`; *Use device Pictures folder* |
+| 1.4.1 | 18 | Blocklist split into 36 telemetry + 84 ad domains; *Block ads inside apps* with live reload |
+| 1.4.0 | 17 | Wallpaper modes (colour/gradient/picture/rotate/online), home widgets, 200-app grid, prerequisites screen, undo buttons |
+| 1.3.0 | see its release file | Intent-based blocking that survives reboots, boot receiver retries, remote-first focus, weather interval, hex colours |
+| 1.2.10 | see its release file | Blocking persistence fixes, watchdog, D-pad escape from text fields |
+| 1.2.1 – 1.2.6 | see their release files | Clean home screen, wallpaper and accent colours, weather, diagnostics |
+| 1.0.1 – 1.1.0 | see their release files | Debloat catalogue, speedup, restore, adb bootstrap |
+
+Full notes for each release live in `android/dist/RELEASE-<version>.txt`; they state the version,
+versionCode, size, SHA-256, and exactly what was verified on hardware and what was not.
+
+---
+
+## 16. Conventions
+
+The repository's `AGENTS.md` is the authority; the rules that shape this app:
+
+- No AndroidX, no Gradle, no support libraries — plain framework APIs and views built in code.
+- Java 8 source/target; no lambdas that would change the class-file version.
+- Every action must be reversible and idempotent; never uninstall; gate a feature by capability
+  instead of forcing it on a firmware that refuses it.
+- Bump `versionCode` by one for every release and never commit APKs, keystores, `release-keystore.txt`
+  or TV screenshots.
+- Report raw OS errors verbatim instead of smoothing them over, and say plainly what was verified on
+  a device versus what was only compiled.
+
+No licence file is included in this repository; treat the code as all rights reserved unless the
+owner adds one.
