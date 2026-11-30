@@ -141,6 +141,7 @@ async function boot() {
     renderDownloadPick();
   });
   $("pairForm").addEventListener("submit", doPair);
+  $("unlockBtn").addEventListener("click", doUnlockCheck);
   $("backupDeviceBtn").addEventListener("click", doDeviceBackup);
   $("backupAppsBtn").addEventListener("click", doAppBackup);
 
@@ -317,6 +318,7 @@ function renderList() {
 function selectDevice(host) {
   state.selected = host;
   state.detailStatus = null;
+  resetUnlock();
   renderList();
   renderDetail();
   renderTools();
@@ -484,7 +486,7 @@ function renderTools() {
     ? `Runs on ${live.serial}. Large transfers keep going and report progress below.`
     : "Connect to a device first: select it, press Connect over ADB, then use these actions.";
 
-  for (const id of ["uploadBtn", "downloadBtn", "backupDeviceBtn", "backupAppsBtn"]) {
+  for (const id of ["uploadBtn", "downloadBtn", "backupDeviceBtn", "backupAppsBtn", "unlockBtn"]) {
     const button = $(id);
     if (button) button.disabled = !ready || busy;
   }
@@ -791,6 +793,61 @@ async function doAppBackup() {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ serial: live.serial, packages }),
   });
+}
+
+function resetUnlock() {
+  $("unlockFacts").innerHTML = "";
+  $("unlockGuides").innerHTML = "";
+  $("unlockStatus").className = "tool-note";
+  $("unlockStatus").textContent = "";
+}
+
+/** Read-only boot-chain and root readout; it never unlocks or flashes anything. */
+async function doUnlockCheck() {
+  const live = selectedSession();
+  if (!live) return;
+
+  const button = $("unlockBtn");
+  const status = $("unlockStatus");
+  button.disabled = true;
+  status.className = "tool-note busy";
+  status.textContent = `Reading boot state from ${live.serial}…`;
+
+  try {
+    const info = await api(`/api/unlock?serial=${encodeURIComponent(live.serial)}`);
+
+    const rows = [
+      ["Model", [info.model, info.device].filter(Boolean).join(" / ")],
+      ["Verified boot", info.verifiedBoot],
+      ["Boot flash lock", info.flashLocked],
+      ["VBMeta state", info.deviceState],
+      ["OEM unlock support", info.oemUnlockSupported],
+      ["OEM unlock allowed", info.oemUnlockAllowed],
+      ["dm-verity", info.verityMode],
+      ["su binary", info.suBinary],
+      ["Root shell", info.rootShell ? "working (uid=0)" : "not available"],
+    ].filter(([, value]) => value !== null && value !== undefined && value !== "");
+
+    $("unlockFacts").innerHTML = rows
+      .map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`)
+      .join("");
+
+    $("unlockGuides").innerHTML = (info.guides || [])
+      .map(
+        (guide) =>
+          `<li class="picked"><a href="${escapeHtml(guide.url)}" target="_blank" rel="noreferrer">${escapeHtml(guide.label)}</a></li>`,
+      )
+      .join("");
+
+    status.className = "tool-note ok";
+    status.textContent = [info.verdict, ...(info.notes || [])].filter(Boolean).join("\n");
+  } catch (error) {
+    resetUnlock();
+    status.className = "tool-note bad";
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function formatBytes(value) {

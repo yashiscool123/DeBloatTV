@@ -721,3 +721,29 @@ scripts/debloattv.ps1      Windows lifecycle for the desktop tool
   broken. Deploy copies all of `scripts\`, and the shortcuts and uninstall entry target
   `app\scripts\DeBloatTV.bat`, so moving a batch file means updating those paths in
   `debloattv.ps1` too.
+
+## 36. Bootloader and root readout (1.13.4)
+
+- `Unlock.java` is the single parser for the readout: `ro.boot.verifiedbootstate`,
+  `ro.boot.flash.locked`, `ro.boot.vbmeta.device_state`, `ro.oem_unlock_supported`,
+  `sys.oem_unlock_allowed`, `ro.boot.veritymode`, plus the su path and whether a root shell answered.
+  It has no Android imports, so the parsing and verdict lines are compiled and exercised on a
+  desktop JVM (`javac -d out Unlock.java Check.java`). It must never execute a write.
+- `BootFacts.java` reads those keys through `android.os.SystemProperties` reflection, not through
+  `Shell`. That is deliberate: on the AFTT the app has neither root nor a usable adb shell (section
+  2), so a shell-only readout would be blank on the device that needs it most. Reflection failure
+  falls back to `getprop` through whatever shell exists.
+- Missing properties stay empty / `null` and are reported as "not reported", never as `0` or as a
+  lock state the firmware did not state. Fire OS 5 does not publish every `ro.boot.*` key.
+- The verdict is the only interpretation: unlocked only for `orange`, `flash.locked=0` or
+  `vbmeta.device_state=unlocked`; "OEM unlocking advertised" only for `ro.oem_unlock_supported=1`;
+  otherwise it says a PC exploit is required. The app never offers an unlock action, because no
+  Fire TV firmware exposes one.
+- Desktop: `src/unlock.ts` (`readUnlock`, `guidesFor`, `notesFor`) backs `GET /api/unlock?serial=…`
+  and the **Bootloader & root** card. The guides are a fixed map keyed by model/codename; unknown
+  hardware gets an XDA search link, never a guessed procedure. Tank and karat/mantra carry their
+  real caveats (December-2019 BROM lockout, Fire OS 8.1.8.5 ceiling).
+- Verify by reading the values back: on the AFTT the Fire OS 5 properties may all be absent, which is
+  the honest answer; on a Fire OS 8 stick compare `verifiedbootstate` with
+  `adb shell getprop ro.boot.verifiedbootstate`. A compile alone does not prove the reflection path
+  on an old vendor build.`

@@ -11,6 +11,7 @@ import {
   type DeviceProps,
 } from "./adb";
 import { localNetworks, runScan, type ScanResult } from "./scanner";
+import { readUnlock } from "./unlock";
 import {
   getJob,
   isDevicePath,
@@ -500,6 +501,22 @@ const server = Bun.serve({
 
     if (request.method === "GET" && path === "/api/status") {
       return json(await connectedDevices());
+    }
+
+    /* Read-only: never unlocks, flashes or reboots anything. */
+    if (request.method === "GET" && path === "/api/unlock") {
+      const serial = (url.searchParams.get("serial") ?? "").trim();
+      const session = await requireConnected(serial);
+      if ("error" in session) return json({ error: session.error }, session.status);
+
+      try {
+        return json(await readUnlock(session.device.serial));
+      } catch (error) {
+        return json(
+          { error: error instanceof Error ? error.message : String(error) },
+          502,
+        );
+      }
     }
 
     /* ---------------- files, downloads and backups ---------------- */

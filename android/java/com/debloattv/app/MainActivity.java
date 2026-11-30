@@ -17,6 +17,7 @@ public class MainActivity extends Activity {
     private TextView diagnostics;
     private TextView blocking;
     private TextView weatherLine;
+    private TextView unlock;
     private LinearLayout checkList;
     private Store store;
     private final android.os.Handler handler = new android.os.Handler();
@@ -131,6 +132,13 @@ public class MainActivity extends Activity {
             }
         });
 
+        Ui.section(this, root, "Bootloader & root (read-only)");
+        unlock = Ui.text(this, root, "Reading boot state…", Ui.MUTED, 12);
+        Ui.text(this, root,
+                "What this firmware reports about verified boot, the flash lock, OEM unlocking and "
+                        + "su. Nothing here writes, unlocks, flashes or reboots.",
+                Ui.MUTED, 11);
+
         Ui.text(this, root,
                 "Not sure what to remove? Bloat & memory lists the packages TV boxes and Fire TV "
                         + "sticks usually carry, filtered to what this device actually has, and what "
@@ -236,6 +244,14 @@ public class MainActivity extends Activity {
                     }
                 }, false);
 
+                // Read in-process first: on the AFTT the app has neither root nor a usable adb
+                // shell, so a shell-only readout would be blank on the device that needs it most.
+                String dump = BootFacts.propDump();
+                if (dump == null && shell.available()) {
+                    dump = shell.run("getprop");
+                }
+                final Unlock facts = Unlock.read(dump, BootFacts.suPath(), shell.root);
+
                 final String message;
                 if (shell.root) {
                     message = "Access: root. Package changes will work on this firmware.";
@@ -255,6 +271,12 @@ public class MainActivity extends Activity {
                                     + "Fire OS 5's adbd can wedge after a refused connection.");
                         }
                         renderChecks(Prerequisites.all(MainActivity.this, shell));
+                        StringBuilder unlockText = new StringBuilder();
+                        for (String line : facts.lines()) {
+                            if (unlockText.length() > 0) unlockText.append('\n');
+                            unlockText.append(line);
+                        }
+                        unlock.setText(unlockText.toString());
                     }
                 });
             }

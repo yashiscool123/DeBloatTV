@@ -142,6 +142,18 @@
             </form>
 
             <div class="tool">
+              <h3>Bootloader &amp; root</h3>
+              <p class="tool-note">
+                Read-only: verified boot, flash lock, OEM-unlock support and whether
+                <span class="mono">su</span> exists. Nothing is written to the device.
+              </p>
+              <button id="unlockBtn" class="btn ghost" type="button">Check bootloader &amp; root</button>
+              <dl class="facts" id="unlockFacts"></dl>
+              <p class="tool-note" id="unlockStatus"></p>
+              <ul class="picked-list" id="unlockGuides"></ul>
+            </div>
+
+            <div class="tool">
               <h3>Device backup</h3>
               <p class="tool-note">
                 Full ADB backup (<span class="mono">.ab</span>) of apps and shared storage. Approve it on the

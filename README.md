@@ -241,6 +241,34 @@ Notes
 
 ---
 
+## Bootloader and root readout
+
+**Bootloader & root** in the Files & backups panel reports, for the connected device:
+
+- **Verified boot** — `ro.boot.verifiedbootstate` (`green` verified, `orange` unlocked, `yellow`
+  custom key, `red` verification failed)
+- **Boot flash lock** — `ro.boot.flash.locked` (`1` locked, `0` unlocked) and
+  `ro.boot.vbmeta.device_state`
+- **OEM unlock support / allowed** — `ro.oem_unlock_supported` and `sys.oem_unlock_allowed`, the
+  property behind the Developer-options toggle
+- **su** — whether a binary exists in the usual paths and whether `su -c id` returns `uid=0`
+
+It is strictly read-only: one `getprop`, one `ls` of the su paths and one `su -c id` probe, all
+bounded. Nothing is written, unlocked, flashed or rebooted. The verdict line says what the readings
+mean, and the card lists the guide for the detected hardware:
+
+| Hardware | Guide |
+| --- | --- |
+| Fire TV Stick 2nd gen (`AFTT` / tank) | [XDA: unlock, root and TWRP](https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-tv-stick-2nd-gen-tank.3907002/) · [tank-convert (LineageOS)](https://github.com/kerta1n/tank-convert) |
+| Fire TV Stick 4K 2nd gen / 4K Max 2nd gen / 4K Plus (`AFTKRT` / `AFTKM` / `AFTMA08C15`, karat / mantra) | [XDA: unlock, root and TWRP](https://xdaforums.com/t/unlock-root-twrp-unbrick-fire-tv-stick-4k-2nd-gen-series-karat-mantra.4798951/) · [temporary root](https://xdaforums.com/t/temp-root-firetv-stick-4k-max-2nd-gen-karat.4798627/) · [root guide](https://xdaforums.com/t/root-guide-aftkrt-karat-fire-tv-stick-4k-max-2nd-gen.4803320/) |
+| Anything else | XDA search — no procedure is guessed |
+
+The TV app shows the same readout on its landing screen (**Bootloader & root (read-only)**). It
+reads the properties from its own process, so it still reports on a stick where the app has neither
+root nor a usable adb shell — the AFTT is exactly that device.
+
+---
+
 ## Running manually
 
 From the project folder:
@@ -465,6 +493,26 @@ Every connection known to `adb`:
 }
 ```
 
+### `GET /api/unlock?serial=<serial>`
+
+Read-only boot-chain and root state. The serial must be connected and authorized. The endpoint runs
+`getprop`, checks the usual `su` paths and probes `su -c id`; it never writes or reboots.
+
+```json
+{
+  "serial": "192.168.1.27:5555", "model": "AFTT", "device": "tank", "androidVersion": "5.1.1",
+  "verifiedBoot": null, "flashLocked": null, "deviceState": null,
+  "oemUnlockSupported": null, "oemUnlockAllowed": null, "verityMode": null,
+  "suBinary": null, "rootShell": false,
+  "verdict": "Locked bootloader and no su. Unlocking needs a device-specific exploit from a PC; this tool only reports.",
+  "notes": ["The tank unlock is a MediaTek bootrom exploit: …"],
+  "guides": [{ "label": "XDA: unlock, root and TWRP — Fire TV Stick 2nd gen (tank / AFTT)", "url": "https://…" }]
+}
+```
+
+Missing properties are `null` rather than guessed: Fire OS 5 does not report every `ro.boot.*` key.
+A non-connected serial returns `409`; a device that stops answering returns `502`.
+
 ---
 
 ## Project structure
@@ -560,6 +608,8 @@ do something it refuses.
 - Wireless-debugging ports are ephemeral; a stale device entry disappears after a rescan.
 - USB devices appear in the **ADB connections** panel with their properties, but they cannot be
   disconnected with `adb disconnect` and are not part of the network scan.
+- The bootloader readout reports properties; it cannot tell whether a unit's bootrom is still
+  exploitable (on the 2nd gen Stick, hardware made from December 2019 refuses download mode).
 - The server binds loopback only by design; it is a single-user desktop tool, not a hosted service.
 - The Windows launcher and install actions are Windows-specific.
 

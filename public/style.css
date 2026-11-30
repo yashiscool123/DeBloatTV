@@ -574,6 +574,18 @@ main {
   white-space: nowrap;
 }
 
+.picked a {
+  color: #ffb37a;
+  font-size: 12px;
+  line-height: 1.4;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.picked a:hover {
+  text-decoration: underline;
+}
+
 .picked-sub {
   font-size: 11px;
   color: var(--faint);
@@ -755,6 +767,16 @@ main {
   margin: 0;
   color: var(--text);
   word-break: break-word;
+}
+
+.tool .facts {
+  gap: 4px 12px;
+  font-size: 12px;
+}
+
+.tool .facts dd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
 }
 
 .actions {
