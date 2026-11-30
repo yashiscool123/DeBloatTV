@@ -19,8 +19,6 @@ public final class BootFacts {
             "ro.oem_unlock_supported",
             "sys.oem_unlock_allowed",
             "ro.boot.veritymode",
-            "ro.secure",
-            "ro.debuggable",
             "ro.product.device",
             "ro.product.model"
     };

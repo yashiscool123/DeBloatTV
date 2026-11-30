@@ -501,6 +501,11 @@ main {
   color: var(--muted);
 }
 
+/* The unlock readout joins the verdict and its caveats with newlines. */
+#unlockStatus {
+  white-space: pre-line;
+}
+
 .field {
   min-width: 0;
   padding: 9px 11px;
